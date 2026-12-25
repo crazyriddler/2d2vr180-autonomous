@@ -1,179 +1,279 @@
-"""Resolve model metadata (exact revision, file sizes, LFS SHA256, licence, gating) from
-Hugging Face and GitHub release assets. Runs in CI (the dev container has no HF access);
-the JSON it prints is copied into config/model-manifest.json.
+"""Resolve model metadata (exact revision, file sizes, LFS SHA256, licence, gating, tensor names and
+shapes) from Hugging Face. Runs in CI; only headers are read, no weights are downloaded. The JSON it
+prints is the source of config/model-manifest.json and of tests/data/state_dicts.json.gz, which the
+tests compare with the network classes the workers build.
 
     python scripts/resolve_models.py > resolved.json
+    python scripts/resolve_models.py --publish resolved.json     # as check runs (GITHUB_TOKEN)
 """
 
 from __future__ import annotations
 
-import hashlib
+import base64
+import gzip
+import io
 import json
+import os
+import pickle
+import struct
 import sys
 import urllib.parse
 import urllib.request
+import zipfile
 
-# rc7 (precision): only what this round needs; earlier rounds' lists are in the git history
+# (repo, revision or "" for the default branch)
 HF_REPOS = [
-    "apple/DepthPro", "Ruicheng/moge-3-vitg", "Ruicheng/moge-3-vitl", "facebook/sapiens2-normal-1b",
-    "facebook/sapiens2-normal-0.8b",
+    ("AntResearch/4DAnyone", ""),
+    ("AntResearch/4DAnyone", "4c80e87b805a5f8461cf339cdbe2fb4249e585aa"),
+    ("ZhengPeng7/BiRefNet", ""),
+    ("ZhengPeng7/BiRefNet_HR-matting", ""),
+    ("ZhengPeng7/BiRefNet-portrait", ""),
+    ("Comfy-Org/sam-3d-body", ""),
+    ("facebook/sam-3d-body-dinov3", ""),
+    ("jetjodh/sam-3d-body-dinov3", ""),
+    ("gokayokyay/sam-3d-body", ""),
+    ("PLUS-WAVE/InfiniSplat", ""),
+    ("ritianyu/SplatAnything", ""),
+    ("VAST-AI/TripoSplat", ""),
+    ("PeiqingYang/MatAnyone2", ""),
 ]
-SAFETENSORS_HEADERS = [  # tensor names/shapes/dtypes of safetensors files (header only, not downloaded)
-    "facebook/sapiens2-normal-1b",
+# full tensor lists (name -> dtype, shape): safetensors headers and torch zip pickles
+TENSORS = [
+    "AntResearch/4DAnyone/4danyone/model.safetensors",
+    "AntResearch/4DAnyone/4danyone/Wan22_TI2V_5B_Turbo_lora_rank_64_fp16.safetensors",
+    "AntResearch/4DAnyone/4danyone/prompt_context.safetensors",
+    "AntResearch/4DAnyone/4danyone/Wan2.2_VAE.pth",
+    "AntResearch/4DAnyone/perceptual/imagenet-vgg-verydeep-19-conv.safetensors",
+    "ZhengPeng7/BiRefNet/model.safetensors",
+    "ZhengPeng7/BiRefNet_HR-matting/model.safetensors",
+    "Comfy-Org/sam-3d-body/detection/sam_3d_body_dinov3_bf16.safetensors",
+    "jetjodh/sam-3d-body-dinov3/model.ckpt",
+    "gokayokyay/sam-3d-body/model.ckpt",
+    "PLUS-WAVE/InfiniSplat/checkpoints/infinisplat_rgb.ckpt",
+    "PLUS-WAVE/InfiniSplat/checkpoints/infinisplat_lidar.ckpt",
+    "VAST-AI/TripoSplat/diffusion_models/triposplat_fp16.safetensors",
+    "VAST-AI/TripoSplat/vae/triposplat_vae_decoder_fp16.safetensors",
+    "VAST-AI/TripoSplat/vae/flux2-vae.safetensors",
+    "VAST-AI/TripoSplat/clip_vision/dino_v3_vit_h.safetensors",
+    "VAST-AI/TripoSplat/background_removal/birefnet.safetensors",
 ]
-HF_SEARCH = ["sapiens2-normal", "DepthPro"]
-GGUF_HEADERS: list[str] = []  # tensor names of GGUF files (read from the first MiBs, not downloaded)
 HF_TEXT = [  # small files whose content is needed (configs, model cards)
-    "apple/DepthPro/README.md", "Ruicheng/moge-3-vitg/README.md", "facebook/sapiens2-normal-1b/README.md",
+    "AntResearch/4DAnyone/README.md",
+    "Comfy-Org/sam-3d-body/README.md",
+    "jetjodh/sam-3d-body-dinov3/model_config.yaml",
+    "jetjodh/sam-3d-body-dinov3/README.md",
+    "gokayokyay/sam-3d-body/model_config.yaml",
+    "PLUS-WAVE/InfiniSplat/README.md",
+    "VAST-AI/TripoSplat/README.md",
+    "ZhengPeng7/BiRefNet/config.json",
+    "ZhengPeng7/BiRefNet_HR-matting/README.md",
 ]
-URLS: list[str] = [  # non-HF downloads: hashed by streaming
-    "https://ml-site.cdn-apple.com/models/depth-pro/depth_pro.pt",
-]
+HF_SEARCH = ["sam-3d-body", "4DAnyone", "InfiniSplat", "InfiniDepth"]
+AGENT = {"User-Agent": "2D2VR-resolver"}
 
 
 def get(url: str):
-    req = urllib.request.Request(url, headers={"User-Agent": "2D2VR-resolver"})
-    with urllib.request.urlopen(req, timeout=120) as r:
+    with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=120) as r:
         return json.load(r)
 
 
-def gguf_tensor_names(url: str, nbytes: int = 16 << 20) -> dict:
-    """Parse a GGUF header (metadata + tensor infos) from the start of the file."""
-    import struct
+def resolve_url(spec: str) -> str:
+    org, name, path = spec.split("/", 2)
+    return f"https://huggingface.co/{org}/{name}/resolve/main/{urllib.parse.quote(path)}"
 
-    req = urllib.request.Request(url, headers={"User-Agent": "2D2VR-resolver", "Range": f"bytes=0-{nbytes - 1}"})
+
+def fetch_range(url: str, start: int, end: int) -> bytes:
+    """Bytes start..end inclusive."""
+    req = urllib.request.Request(url, headers={**AGENT, "Range": f"bytes={start}-{end}"})
     with urllib.request.urlopen(req, timeout=300) as r:
-        b = r.read()
-    pos = 0
-
-    def rd(fmt):
-        nonlocal pos
-        v = struct.unpack_from("<" + fmt, b, pos)
-        pos += struct.calcsize("<" + fmt)
-        return v[0]
-
-    def rstr():
-        n = rd("Q")
-        nonlocal pos
-        s = b[pos:pos + n].decode("utf-8", "replace")
-        pos += n
-        return s
-
-    sizes = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
-
-    def rval(t):
-        if t == 8:
-            return rstr()
-        if t == 9:
-            et, n = rd("I"), rd("Q")
-            return [rval(et) for _ in range(n)][:8]
-        return rd(sizes[t])
-
-    assert b[:4] == b"GGUF"
-    pos = 4
-    version, n_tensors, n_kv = rd("I"), rd("Q"), rd("Q")
-    meta = {}
-    for _ in range(n_kv):
-        k = rstr()
-        meta[k] = rval(rd("I"))
-    names = []
-    for _ in range(n_tensors):
-        name = rstr()
-        nd = rd("I")
-        dims = [rd("Q") for _ in range(nd)]
-        ttype, _off = rd("I"), rd("Q")
-        names.append([name, dims, ttype])
-    return {"version": version, "tensors": n_tensors, "meta": {k: v for k, v in meta.items() if "token" not in k},
-            "first": names[:40], "last": names[-15:]}
+        if r.status != 206:
+            raise RuntimeError(f"no range support (HTTP {r.status})")
+        return r.read()
 
 
-def safetensors_header(url: str) -> dict:
-    """The JSON header of a safetensors file (8-byte length + JSON), via two range requests."""
-    import struct
+class RemoteFile(io.RawIOBase):
+    """A read-only, seekable view of a remote file (1 MiB blocks through range requests)."""
 
-    def rng(a, b):
-        req = urllib.request.Request(url, headers={"User-Agent": "2D2VR-resolver", "Range": f"bytes={a}-{b}"})
+    BLOCK = 1 << 20
+
+    def __init__(self, url: str) -> None:
+        self.url, self.pos, self.blocks = url, 0, {}
+        req = urllib.request.Request(url, headers={**AGENT, "Range": "bytes=0-0"})
         with urllib.request.urlopen(req, timeout=300) as r:
-            return r.read()
+            self.size = int(r.headers["Content-Range"].rsplit("/", 1)[1])
 
-    n = struct.unpack("<Q", rng(0, 7)[:8])[0]
-    hdr = json.loads(rng(8, 8 + n - 1).decode("utf-8"))
-    meta = hdr.pop("__metadata__", None)
-    keys = sorted(hdr)
-    dtypes = sorted({v["dtype"] for v in hdr.values()})
-    return {"tensors": len(keys), "dtypes": dtypes, "metadata": meta, "first": keys[:25], "last": keys[-25:],
-            "shapes": {k: hdr[k]["shape"] for k in keys if not k.split(".")[-1].isdigit()
-                       and ("decode_head" in k or "head" in k or "patch_embed" in k)}}
+    def seekable(self) -> bool:
+        return True
+
+    def readable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self.pos
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        self.pos = offset + (0, self.pos, self.size)[whence]
+        return self.pos
+
+    def read(self, n: int = -1) -> bytes:
+        end = self.size if n < 0 else min(self.pos + n, self.size)
+        out = bytearray()
+        while self.pos < end:
+            b = self.pos // self.BLOCK
+            if b not in self.blocks:
+                a = b * self.BLOCK
+                self.blocks[b] = fetch_range(self.url, a, min(a + self.BLOCK, self.size) - 1)
+            i = self.pos - b * self.BLOCK
+            part = self.blocks[b][i:i + end - self.pos]
+            out += part
+            self.pos += len(part)
+        return bytes(out)
 
 
-def main() -> int:
-    out = {"hf": {}, "urls": {}}
-    for repo in HF_REPOS:
-        try:
-            info = get(f"https://huggingface.co/api/models/{repo}?blobs=true")
-            files = {}
-            for s in info.get("siblings", []):
-                lfs = s.get("lfs") or {}
-                files[s["rfilename"]] = {"size": lfs.get("size") or s.get("size"), "sha256": lfs.get("sha256")}
-            out["hf"][repo] = {"revision": info.get("sha"), "gated": info.get("gated"),
-                               "license": (info.get("cardData") or {}).get("license"),
-                               "license_name": (info.get("cardData") or {}).get("license_name"),
-                               "license_link": (info.get("cardData") or {}).get("license_link"),
-                               "files": files}
-        except Exception as e:  # noqa: BLE001
-            out["hf"][repo] = {"error": f"{type(e).__name__}: {e}"}
-    out["search"] = {}
-    for q in HF_SEARCH:
-        try:
-            res = get("https://huggingface.co/api/models?limit=30&search=" + urllib.parse.quote(q))
-            out["search"][q] = [{"id": m.get("id"), "downloads": m.get("downloads"), "likes": m.get("likes")}
-                                for m in res]
-        except Exception as e:  # noqa: BLE001
-            out["search"][q] = {"error": f"{type(e).__name__}: {e}"}
-    out["text"] = {}
+def safetensors_tensors(url: str) -> dict:
+    n = struct.unpack("<Q", fetch_range(url, 0, 7))[0]
+    header = json.loads(fetch_range(url, 8, 8 + n - 1).decode("utf-8"))
+    meta = header.pop("__metadata__", None)
+    return {"metadata": {k: str(v)[:300] for k, v in (meta or {}).items()},
+            "tensors": {k: [v["dtype"], v["shape"]] for k, v in header.items()}}
+
+
+class _Opaque:
+    """Stands for any object of the pickle that is not a tensor (never executed)."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        self.args = args
+
+    def __call__(self, *args, **kwargs):
+        return _Opaque(*args)
+
+    def __setstate__(self, state) -> None:
+        self.state = state
+
+    def __setitem__(self, key, value) -> None:
+        pass
+
+    def append(self, value) -> None:
+        pass
+
+    def extend(self, values) -> None:
+        pass
+
+
+class _Tensor:
+    def __init__(self, dtype: str, shape) -> None:
+        self.dtype, self.shape = dtype, list(shape)
+
+
+def _rebuild(storage, _offset, size, *_rest) -> _Tensor:
+    return _Tensor(storage[1] if isinstance(storage, tuple) else "?", size)
+
+
+class _Reader(pickle.Unpickler):
+    """Reads names and shapes only: no class of the file is imported, no storage is read."""
+
+    def find_class(self, module: str, name: str):
+        if (module, name) == ("collections", "OrderedDict"):
+            return dict
+        if module == "torch._utils" and name.startswith("_rebuild_tensor"):
+            return _rebuild
+        if module == "torch._utils" and name == "_rebuild_parameter":
+            return lambda data, *rest: data
+        if module in ("torch", "torch.storage") and name.endswith("Storage"):
+            return name
+        return type(name, (_Opaque,), {})
+
+    def persistent_load(self, pid):
+        kind = pid[1]
+        return "storage", kind if isinstance(kind, str) else getattr(kind, "__name__", str(kind))
+
+
+def pickle_tensors(url: str) -> dict:
+    with zipfile.ZipFile(RemoteFile(url)) as z:
+        name = next(n for n in z.namelist() if n.endswith("data.pkl"))
+        root = _Reader(io.BytesIO(z.read(name))).load()
+    out: dict = {}
+    other: dict = {}
+
+    def walk(node, prefix: str) -> None:
+        if isinstance(node, _Tensor):
+            out[prefix] = [node.dtype, node.shape]
+        elif isinstance(node, dict):
+            for k, v in node.items():
+                walk(v, f"{prefix}.{k}" if prefix else str(k))
+        elif prefix.count(".") < 3:
+            other[prefix] = str(node)[:120]
+
+    walk(root, "")
+    return {"tensors": out, "other": dict(list(other.items())[:60])}
+
+
+def attempt(fn, *args):
+    try:
+        return fn(*args)
+    except Exception as e:  # noqa: BLE001 - one missing file must not hide the others
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def repo_info(repo: str, revision: str) -> dict:
+    url = f"https://huggingface.co/api/models/{repo}" + (f"/revision/{revision}" if revision else "") + "?blobs=true"
+    info = get(url)
+    card = info.get("cardData") or {}
+    files = {}
+    for s in info.get("siblings", []):
+        lfs = s.get("lfs") or {}
+        files[s["rfilename"]] = {"size": lfs.get("size") or s.get("size"), "sha256": lfs.get("sha256")}
+    return {"revision": info.get("sha"), "gated": info.get("gated"), "modified": info.get("lastModified"),
+            "license": card.get("license"), "license_name": card.get("license_name"),
+            "license_link": card.get("license_link"), "files": files}
+
+
+def text(spec: str) -> str:
+    with urllib.request.urlopen(urllib.request.Request(resolve_url(spec), headers=AGENT), timeout=120) as r:
+        return r.read(12000).decode("utf-8", "replace")
+
+
+def tensors(spec: str) -> dict:
+    url = resolve_url(spec)
+    return safetensors_tensors(url) if spec.endswith(".safetensors") else pickle_tensors(url)
+
+
+def resolve() -> dict:
+    out: dict = {"hf": {}, "tensors": {}, "text": {}, "search": {}}
+    for repo, revision in HF_REPOS:
+        out["hf"][repo + (f"@{revision}" if revision else "")] = attempt(repo_info, repo, revision)
+    for spec in TENSORS:
+        out["tensors"][spec] = attempt(tensors, spec)
     for spec in HF_TEXT:
-        org, name, path = spec.split("/", 2)
-        try:
-            req = urllib.request.Request(f"https://huggingface.co/{org}/{name}/resolve/main/{path}",
-                                         headers={"User-Agent": "2D2VR-resolver"})
-            with urllib.request.urlopen(req, timeout=120) as r:
-                out["text"][spec] = r.read(6000).decode("utf-8", "replace")
-        except Exception as e:  # noqa: BLE001
-            out["text"][spec] = f"error: {type(e).__name__}: {e}"
-    out["gguf"] = {}
-    for spec in GGUF_HEADERS:
-        org, name, path = spec.split("/", 2)
-        try:
-            out["gguf"][spec] = gguf_tensor_names(f"https://huggingface.co/{org}/{name}/resolve/main/{path}")
-        except Exception as e:  # noqa: BLE001
-            out["gguf"][spec] = {"error": f"{type(e).__name__}: {e}"}
-    out["safetensors"] = {}
-    for repo in SAFETENSORS_HEADERS:
-        files = (out["hf"].get(repo) or {}).get("files") or {}
-        for f in [f for f in files if f.endswith(".safetensors")][:2]:
-            try:
-                out["safetensors"][f"{repo}/{f}"] = safetensors_header(
-                    f"https://huggingface.co/{repo}/resolve/main/{urllib.parse.quote(f)}")
-            except Exception as e:  # noqa: BLE001
-                out["safetensors"][f"{repo}/{f}"] = {"error": f"{type(e).__name__}: {e}"}
-    for url in URLS:
-        try:
-            h = hashlib.sha256()
-            n = 0
-            req = urllib.request.Request(url, headers={"User-Agent": "2D2VR-resolver"})
-            with urllib.request.urlopen(req, timeout=300) as r:
-                while True:
-                    b = r.read(1 << 22)
-                    if not b:
-                        break
-                    h.update(b)
-                    n += len(b)
-            out["urls"][url] = {"size": n, "sha256": h.hexdigest()}
-        except Exception as e:  # noqa: BLE001
-            out["urls"][url] = {"error": f"{type(e).__name__}: {e}"}
-    json.dump(out, sys.stdout, indent=1)
-    return 0
+        out["text"][spec] = attempt(text, spec)
+    for q in HF_SEARCH:
+        found = attempt(get, "https://huggingface.co/api/models?limit=30&search=" + urllib.parse.quote(q))
+        out["search"][q] = [{k: m.get(k) for k in ("id", "gated", "downloads", "lastModified")} for m in found] \
+            if isinstance(found, list) else found
+    return out
+
+
+def publish(path: str) -> None:
+    """The JSON (gzip, base64) as the text of check runs on this commit, 60,000 characters each."""
+    with open(path, "rb") as f:
+        data = base64.b64encode(gzip.compress(f.read(), mtime=0)).decode("ascii")
+    parts = [data[i:i + 60000] for i in range(0, len(data), 60000)]
+    for i, part in enumerate(parts):
+        body = json.dumps({
+            "name": f"resolved-models {i + 1}/{len(parts)}", "head_sha": os.environ["GITHUB_SHA"],
+            "status": "completed", "conclusion": "neutral",
+            "output": {"title": "Model metadata", "summary": "gzip + base64 of resolved-models.json", "text": part},
+        }).encode()
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/check-runs", data=body, method="POST",
+            headers={**AGENT, "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                     "Accept": "application/vnd.github+json", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            print("published", i + 1, "of", len(parts), r.status)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if sys.argv[1:2] == ["--publish"]:
+        publish(sys.argv[2])
+    else:
+        json.dump(resolve(), sys.stdout)

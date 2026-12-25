@@ -29,15 +29,22 @@ permissions:
 
 jobs:
   resolve-models:
+    # Metadata only (file lists, hashes, tensor names from the headers): no weights are downloaded.
     if: github.event_name == 'workflow_dispatch' && inputs.resolve_models
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v4
-      - run: python scripts/resolve_models.py | tee resolved-models.json
+      - run: python3 scripts/resolve_models.py > resolved-models.json
       - uses: actions/upload-artifact@v4
         with:
           name: resolved-models
           path: resolved-models.json
+      - run: python3 scripts/resolve_models.py --publish resolved-models.json
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   test-linux:
     # GPU-free tests: scene I/O, splat video format, media, model manager, job pipeline with
