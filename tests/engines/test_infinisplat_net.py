@@ -59,6 +59,7 @@ def test_neutral_network_output_gives_pixel_sized_splats_on_the_surface():
     raw = torch.zeros(h * w, 14)
     m, cov, col, op = net.compose(raw, yx, depth, rgb, f, f, (h, w))
     assert torch.allclose(m[:, 2], torch.full((h * w,), 2.0), rtol=2e-3)
+    assert torch.allclose(m[:, 2], net.placed(depth, 2.0), rtol=1e-5)
     # the centre of pixel (row 0, column 0), principal point at the picture's centre
     assert torch.allclose(m[0, :2], torch.tensor([(0.5 - w / 2) / f * 2, (0.5 - h / 2) / f * 2]), rtol=5e-3)
     across = torch.sqrt(cov[:, 0, 0] * cov[:, 1, 1]).sqrt()
@@ -83,8 +84,9 @@ def test_samples_leave_depth_edges_free_and_follow_the_area():
     depth[20:60, 30:70] = 2.0                                       # a box in front of a wall
     img = torch.rand(3, h, w)
     budget = 12000                                                  # more than there are pixels
-    yx, area, kind = net.surface_samples(depth, img, 90.0, 90.0, w / 2, h / 2, budget)
-    assert len(yx) == len(area) == len(kind) == budget and (area > 0).all()
+    yx, area, kind, d = net.surface_samples(depth, img, 90.0, 90.0, w / 2, h / 2, budget)
+    assert len(yx) == len(area) == len(kind) == len(d) == budget and (area > 0).all()
+    assert ((d == 4.0) | (d == 2.0)).all()                          # the depth of its own surface, no mixture
     col, row = (yx[:, 1] + 1) / 2 * w - 0.5, (yx[:, 0] + 1) / 2 * h - 0.5
     inside = (row > 20) & (row < 59) & (col > 30) & (col < 69)
     outside = (row < 19) | (row > 60) | (col < 29) | (col > 70)
@@ -92,7 +94,7 @@ def test_samples_leave_depth_edges_free_and_follow_the_area():
     on_edge = faces & ~inside & ~outside & ~((row - row.round()).abs() < 1e-3) & ~((col - col.round()).abs() < 1e-3)
     assert on_edge.sum() == 0                                       # nothing inside a triangle across the edge
     # deterministic
-    yx2, _, _ = net.surface_samples(depth, img, 90.0, 90.0, w / 2, h / 2, budget)
+    yx2, _, _, _ = net.surface_samples(depth, img, 90.0, 90.0, w / 2, h / 2, budget)
     assert torch.equal(yx, yx2)
 
 

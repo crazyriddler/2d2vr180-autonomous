@@ -323,13 +323,14 @@ def prompts(depth, valid, n=1500, seed=0, weight=None):
     if len(idx) == 0:
         raise ValueError("no measured depth to guide the splats")
     g = torch.Generator(device="cpu").manual_seed(seed)
+    h, w = depth.shape
     if len(idx) > n:
-        # exponential races: a weighted sample without replacement, the same for a given seed
-        e = -torch.log(torch.rand(len(idx), generator=g).clamp_min(1e-12)).to(depth.device)
+        # exponential races: a weighted sample without replacement; every pixel has its own number, so the frames
+        # of a video are asked at the same points
+        e = -torch.log(torch.rand(h * w, generator=g).clamp_min(1e-12)).to(depth.device)[idx]
         if weight is not None:
             e = e / weight.reshape(-1)[idx].clamp_min(1e-6)
         idx = idx[torch.topk(e, n, largest=False).indices.sort().values]
-    h, w = depth.shape
     xy = torch.stack([(idx % w + 0.5) / w, (torch.div(idx, w, rounding_mode="floor") + 0.5) / h], -1).float()
     return xy, depth.reshape(-1)[idx].float()
 
@@ -361,7 +362,7 @@ def surface_samples(depth, image, fx, fy, cx, cy, budget, ratio=1.05, ratio_far=
     their real area, so surfaces seen at a slant get as many splats as those facing the camera. Triangles
     across a depth edge are left out: no splats are stretched between a person and what is behind.
 
-    depth (H,W), image (3,H,W) at the same size -> (yx (N,2) in [-1,1], area (N,) m2, kind (N,))."""
+    depth (H,W), image (3,H,W) at the same size -> (yx (N,2) in [-1,1], area (N,) m2, kind (N,), depth (N,))."""
     h, w = depth.shape
     dev = depth.device
     ok = torch.isfinite(depth) & (depth > 0)
@@ -428,10 +429,11 @@ def surface_samples(depth, image, fx, fy, cx, cy, budget, ratio=1.05, ratio_far=
         fr, fc = torch.div(f, w, rounding_mode="floor").float(), (f % w).float()
         wts = torch.stack([1 - u - v, u, v], -1)
         row, col = torch.cat([row, (fr * wts).sum(-1)]), torch.cat([col, (fc * wts).sum(-1)])
+        d = torch.cat([d, (depth.reshape(-1)[f] * wts).sum(-1)])
         area = torch.cat([area, areas[tri] / count[tri].float().clamp_min(1)])
         kind = torch.cat([kind, torch.ones(left, dtype=torch.long, device=dev)])
     yx = torch.stack([(row + 0.5) / h * 2 - 1, (col + 0.5) / w * 2 - 1], -1)
-    return yx, area, kind
+    return yx, area, kind, d
 
 
 # ------------------------------------------------------------------------------------------ Gaussians in metres
@@ -448,6 +450,12 @@ def _logit(x):
 def nearest(depth):
     """The nearest depth of a set of samples, ignoring the 0.05 % closest ones (stray pixels)."""
     return _quantile(depth, 0.0005).clamp_min(1e-6)
+
+
+def placed(depth, near):
+    """Where the network's own rule puts a surface at ``depth``: far things end at 100 times the nearest one."""
+    d = (depth / near).clamp(1e-3, MAX_REL_DEPTH)
+    return near / (1.0 / d + 1e-3)
 
 
 def compose(raw, yx, depth, rgb, fx, fy, size, area=None, kind=None, near=None):

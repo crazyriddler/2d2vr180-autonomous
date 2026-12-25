@@ -115,7 +115,7 @@ def test_depth_samples_and_gaussians_match(pair):
 
     fx, fy, cx, cy = 110.0, 105.0, w / 2, h / 2
     ref = make_sparse_surface_samples(depth, fx, fy, cx, cy, 9000, image_chw=img[0])
-    yx, area, kind = net.surface_samples(depth, img[0], fx, fy, cx, cy, 9000)
+    yx, area, kind, _ = net.surface_samples(depth, img[0], fx, fy, cx, cy, 9000)
     assert len(yx) == len(ref.coords_yx_ndc) == 9000
     nv = int((kind == 0).sum())
     assert nv == int((ref.sample_kind == 0).sum())
