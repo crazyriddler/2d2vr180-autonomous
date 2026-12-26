@@ -7,6 +7,8 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from helpers import make_scene  # noqa: E402
+
 
 @pytest.fixture(scope="module")
 def qapp():
@@ -16,8 +18,11 @@ def qapp():
 
 
 @pytest.fixture
-def window(qapp, app_home):
+def window(qapp, app_home, rtx4080, monkeypatch):
+    """The window on a computer like the one it is made for, with nothing installed."""
     from twod2vr.settings import Settings
+
+    monkeypatch.setattr("twod2vr.hardware.probe", lambda *a, **k: rtx4080)
 
     Settings(setup_completed=True).save(app_home / "settings.json")
     from twod2vr.gui.app import MainWindow, apply_theme
@@ -25,24 +30,32 @@ def window(qapp, app_home):
     apply_theme(qapp)
     w = MainWindow()
     w.show()
-    for _ in range(5):
-        qapp.processEvents()
+    _wait(qapp, 0.4)                                # it looks for the graphics card a moment after it opens
+    assert w.hw is rtx4080
     yield w
     w.queue.cancel_all()
     w.close()
 
 
-def _scene_ply(tmp_path):
-    from twod2vr.rgbd import pointmap_to_gaussians
-    from twod2vr.scene import Camera, write_gaussian_ply
+def _wait(qapp, seconds):
+    import time
 
-    h, wd, f = 60, 80, 70.0
-    ys, xs = np.mgrid[0:h, 0:wd]
-    z = np.full((h, wd), 2.0)
-    pts = np.stack([(xs + .5 - wd / 2) / f * z, (ys + .5 - h / 2) / f * z, z], -1)
-    img = np.stack([xs * 3, ys * 4, np.full_like(xs, 100)], -1).astype(np.uint8)
-    return write_gaussian_ply(pointmap_to_gaussians(pts, img, None, Camera(wd, h, f, f, wd / 2, h / 2)),
-                              tmp_path / "s.ply")
+    t0 = time.time()
+    while time.time() - t0 < seconds:
+        qapp.processEvents()
+        time.sleep(0.02)
+
+
+def _choose(w, **choices):
+    """Sets the options as a person would, with the buttons and lists of the Create page."""
+    from twod2vr import plans
+
+    for k, v in choices.items():
+        if k == "coverage":
+            w.create.coverage.button(plans.COVERAGES.index(v)).click()
+        else:
+            box = getattr(w.create, k)
+            box.setCurrentIndex(box.findData(v))
 
 
 def test_pages_build(window, qapp):
@@ -51,17 +64,76 @@ def test_pages_build(window, qapp):
     for name in w.PAGES:
         w.go(name)
         qapp.processEvents()
-    assert len(w.components.cards) >= 6
-    assert "Backends" in w.diagnostics.text.toHtml()
-    # a fresh install shows the "install components" banner on the Create page
-    w.refresh_hardware()
-    assert "Real 3D needs its engine" in w.create.banner.text()
-    assert not w.create.banner.isHidden()
+    assert len(w.components.cards) == 11
+    assert "Engines, for the options chosen" in w.diagnostics.text.toHtml()
+
+
+def test_the_banner_offers_what_the_choice_needs(window, monkeypatch):
+    """A new installation has nothing: each choice names what it needs, and installs only that."""
+    w, asked = window, []
+    monkeypatch.setattr(w.components, "_accept_licences", lambda comps: True)
+    monkeypatch.setattr(w.installer, "enqueue", lambda comps: asked.append([c.id for c in comps]))
+    _choose(w, coverage="front")
+    text = w.create.banner.text()
+    assert not w.create.banner.isHidden() and "Front</b> needs: Main engine" in text and "InfiniSplat" in text and "4DAnyone" not in text
+    assert "GB to download" in text and not w.create.ready
+    w.create.banner_btn.click()
+    assert asked == [["engine-photo", "model-moge3", "model-infinisplat"]] and w.stack.currentIndex() == list(w.PAGES).index("Components")
+    _choose(w, coverage="half", subject="person")
+    text = w.create.banner.text()
+    assert "180°</b> needs" in text and "4DAnyone" in text and "SAM 3D Body" in text and "TripoSplat" not in text and "InfiniSplat" not in text
+    _choose(w, background="scene")
+    assert "InfiniSplat" in w.create.banner.text()
+    _choose(w, subject="object")
+    assert "TripoSplat" in w.create.banner.text() and "4DAnyone" not in w.create.banner.text()
+
+
+def test_the_choices_explain_themselves_and_are_kept(window, app_home):
+    from twod2vr import plans
+
+    w = window
+    c = w.create
+    _choose(w, coverage="front")
+    assert not c.subject.isEnabled() and not c.background.isEnabled() and c.video_fps.isEnabled()
+    assert "head" in c.coverage_note.text() and "min" in c.quality.itemText(1)
+    texts = {q: c.quality.itemText(i) for i, q in enumerate(plans.QUALITIES)}
+    _choose(w, coverage="full", background="scene", quality="maximum")
+    assert c.subject.isEnabled() and c.background.isEnabled() and not c.video_fps.isEnabled()
+    assert "plausible, not real" in c.coverage_note.text() and "48 views" in c.what.text() and "whole object" in c.what.text()
+    assert all(c.quality.itemText(i) != texts[q] for i, q in enumerate(plans.QUALITIES))
+    c.video_len.setCurrentIndex(c.video_len.findData(10.0))
+    c.video_fps.setCurrentIndex(c.video_fps.findData(15.0))
+    saved = json.loads((app_home / "settings.json").read_text())
+    assert (saved["coverage"], saved["background"], saved["quality"], saved["video_seconds"], saved["video_fps"]) == ("full", "scene", "maximum", 10.0, 15.0)
+    assert not {"mode", "ipd_mm", "allow_cpu"} & set(saved)
+    o = w.settings.job_options()
+    assert (o.coverage, o.subject, o.background, o.quality) == ("full", "auto", "scene", "maximum")
+
+
+def test_a_video_shows_where_it_starts(window, qapp, videos, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    w, said = window, []
+    monkeypatch.setattr(QMessageBox, "information", lambda *a: said.append(a[-1]))
+    w.create.add_files([str(videos["dynamic"])])
+    _wait(qapp, 1.0)
+    first = w.create.drop.pixmap().toImage()
+    assert first.width() > 100 and "160×240" in w.create.selected.text() and "3.0 s" in w.create.selected.text()
+    assert w.create.frames() == 45 and "about" in w.create.quality.itemText(1)
+    w.create.video_start.setValue(2.0)
+    _wait(qapp, 1.2)
+    assert w.create.drop.pixmap().toImage() != first and w.create.frames() == 15
+    # objects from all sides: photos only, and the page says so
+    _choose(w, coverage="full", subject="object")
+    assert "only people" in w.create.what.text() and "photos only" in w.create.quality.itemText(0)
+    monkeypatch.setattr(type(w.create), "update_banner", lambda self: setattr(self, "ready", True))
+    w.create.generate()
+    assert said and "choose Front" in said[0] and not w.queue.jobs
 
 
 def test_viewer_and_open_scene(window, qapp, tmp_path):
     w = window
-    w.open_scene(_scene_ply(tmp_path))
+    w.open_scene(make_scene(tmp_path / "s.ply"))
     assert w.stack.currentIndex() == 2
     frame = w.viewer_page.viewer.render_frame(160, 120)
     assert frame.shape == (120, 160, 3) and frame.std() > 5
@@ -69,29 +141,13 @@ def test_viewer_and_open_scene(window, qapp, tmp_path):
     assert not np.array_equal(w.viewer_page.viewer.render_frame(160, 120), frame)
 
 
-def test_settings_persist(window, app_home):
-    w = window
-    w.create.ipd.setValue(58)
-    w.create.quality.setCurrentIndex(w.create.quality.findData("quality"))
-    assert "maximum detail" in w.create.mode_note.text()            # each mode says what it does
-    w.create.video_fps.setCurrentIndex(w.create.video_fps.findData(15.0))
-    w.settings_page.cpu.setChecked(True)
-    saved = json.loads((app_home / "settings.json").read_text())
-    assert saved["ipd_mm"] == 58 and saved["video_fps"] == 15.0 and saved["allow_cpu"] is True
-    assert saved["mode"] == "quality" and "photo_detail" not in saved and "real3d_fill" not in saved
-    assert w.ctx.allow_cpu is True
-    o = w.settings.job_options()
-    assert o.ipd_mm == 58 and o.video_fps == 15.0
-
-
-def test_queue_and_results_with_fake_backend(window, qapp, ctx, rtx4080, photo):
-    """Full GUI flow with the test-only fake worker: queue → job → Results page."""
+def test_queue_and_results(window, qapp, ctx, photo):
+    """Everything in the window with the stand-ins for the workers: queue → job → Results page."""
     import time
 
     w = window
     w.ctx = ctx
     w.queue.ctx = ctx
-    w.hw = rtx4080
     w.create.add_files([str(photo)])
     w.create.generate()
     t0 = time.time()
@@ -105,8 +161,16 @@ def test_queue_and_results_with_fake_backend(window, qapp, ctx, rtx4080, photo):
     w.results.refresh()
     assert w.results.list.count() >= 1
     w.results.list.setCurrentRow(0)
+    assert "Front, Standard" in w.results.list.item(0).text()
     assert w.results.btn["explore"].isEnabled() and w.results.btn["vr"].isEnabled()
-    assert "photo.jpg" in w.results.details.toPlainText()
+    text = w.results.details.toPlainText()
+    assert "photo.jpg" in text and "Front, Standard quality" in text and "24.0 → 29.5 dB" in text and "19,200 splats" in text
+    # the pictures of the result can be swapped
+    from PySide6.QtCore import QUrl
+
+    before = w.results.preview.pixmap().toImage()
+    w.results._link(QUrl("show:relief"))
+    assert "The measured relief" in text and w.results.preview.pixmap().toImage() != before
 
 
 def test_gpu_view_falls_back_to_cpu_when_opengl_is_unavailable(window, qapp, tmp_path):
@@ -114,7 +178,7 @@ def test_gpu_view_falls_back_to_cpu_when_opengl_is_unavailable(window, qapp, tmp
     import time
 
     w = window
-    w.open_scene(_scene_ply(tmp_path))
+    w.open_scene(make_scene(tmp_path / "s.ply"))
     t0 = time.time()
     while time.time() - t0 < 1.0:
         qapp.processEvents()
@@ -136,7 +200,7 @@ def test_gpu_view_renders_with_real_opengl(qapp, tmp_path):
     v = SceneViewer()
     v.resize(400, 300)
     v.show()
-    v.set_scene(load_scene(_scene_ply(tmp_path)))
+    v.set_scene(load_scene(make_scene(tmp_path / "s.ply")))
     t0 = time.time()
     while time.time() - t0 < 1.0:
         qapp.processEvents()
@@ -150,17 +214,8 @@ def test_gpu_view_renders_with_real_opengl(qapp, tmp_path):
     v.close()
 
 
-def _wait(qapp, seconds):
-    import time
-
-    t0 = time.time()
-    while time.time() - t0 < seconds:
-        qapp.processEvents()
-        time.sleep(0.02)
-
-
 def test_viewer_plays_a_splat_video(window, qapp, tmp_path):
-    from conftest import FPS, FRAMES, make_video
+    from helpers import FPS, FRAMES, make_video
 
     w = window
     video = make_video(tmp_path / "export" / "scene.splv")
@@ -199,5 +254,5 @@ def test_viewer_plays_a_splat_video(window, qapp, tmp_path):
         seen_end |= v.frame >= FRAMES - 2
         looped = seen_end and v.frame < 6
     assert seen_end and looped
-    w.open_scene(_scene_ply(tmp_path))             # a still scene stops the video and hides the timeline
+    w.open_scene(make_scene(tmp_path / "s.ply"))             # a still scene stops the video and hides the timeline
     assert v.video is None and not v.timeline.isVisibleTo(w)

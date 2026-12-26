@@ -31,6 +31,8 @@ QPushButton:hover { background: #3d4452; }
 QPushButton:disabled { color: #6b7080; background: #2a2e36; }
 QPushButton#primary { background: #2f6fed; border-color: #2f6fed; color: white; font-weight: 600; }
 QPushButton#primary:hover { background: #3b7bff; }
+QPushButton#choice { font-size: 15px; font-weight: 600; }
+QPushButton#choice:checked { background: #2f6fed; border-color: #2f6fed; color: white; }
 QListWidget#nav { background: #1b1d22; border: none; font-size: 14px; }
 QListWidget#nav::item { padding: 12px 14px; }
 QListWidget#nav::item:selected { background: #2f6fed; color: white; border-radius: 6px; }
@@ -52,7 +54,7 @@ def apply_theme(app: QApplication) -> None:
                       (QPalette.AlternateBase, "#23262d"), (QPalette.Text, "#e6e8ee"), (QPalette.Button, "#343a46"),
                       (QPalette.ButtonText, "#e6e8ee"), (QPalette.Highlight, "#2f6fed"),
                       (QPalette.HighlightedText, "#ffffff"), (QPalette.ToolTipBase, "#23262d"),
-                      (QPalette.ToolTipText, "#e6e8ee"), (QPalette.Link, "#7aa7ff")):
+                      (QPalette.ToolTipText, "#e6e8ee"), (QPalette.Link, "#7aa7ff"), (QPalette.PlaceholderText, "#7d8394")):
         pal.setColor(role, QColor(col))
     pal.setColor(QPalette.Disabled, QPalette.Text, QColor("#6b7080"))
     pal.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#6b7080"))
@@ -77,14 +79,14 @@ class WelcomeDialog(QDialog):
             g = hw.best_gpu
             gpu = f"Detected <b>{g.name}</b> with {g.total_mib / 1024:.0f} GB of video memory."
         else:
-            gpu = ("<b>No NVIDIA GPU was detected.</b> You can still view 3D files; reconstruction needs an NVIDIA "
-                   "GPU (or CPU mode in Settings, which is very slow).")
+            gpu = "<b>No NVIDIA graphics card was detected.</b> You can open 3D files here, but not make them: that needs one."
         body = QLabel(
-            f"<p>{gpu}</p><p>Turn photos into 3D Gaussian splats and videos into splat videos you can walk "
-            "into in VR — entirely on this computer. Nothing you process ever leaves it.</p><p>Before the first "
-            "run, the app downloads its engine and renderer (about 9 GB) and the recommended models (about "
-            "25 GB) from their original publishers — plan for ~40 GB of free disk space. You will see each "
-            "model's licence before it is downloaded.</p>")
+            f"<p>{gpu}</p><p>Turn photos into 3D splats and videos into splat videos that you can look at in VR: from the front, 180° "
+            "around a person, or from every side. All of it is made on this computer; nothing you use ever leaves it.</p>"
+            "<p>Before the first run, two engines (about 9 GB) and the AI models (about 40 GB) are downloaded from their original "
+            "publishers: plan for some 60 GB of free disk space. If you do not want all of it, press <i>Later</i> and choose on the Create "
+            "page what you want to make: it offers to install only what that needs. You will see each model's licence before it is "
+            "downloaded.</p>")
         body.setWordWrap(True)
         body.setTextFormat(Qt.RichText)
         v.addWidget(body)
@@ -92,7 +94,7 @@ class WelcomeDialog(QDialog):
         row.addStretch(1)
         later = QPushButton("Later")
         later.clicked.connect(self.reject)
-        go = QPushButton("Install recommended components…")
+        go = QPushButton("Install everything…")
         go.setObjectName("primary")
         go.clicked.connect(self.accept)
         row.addWidget(later)
@@ -115,8 +117,7 @@ class MainWindow(QMainWindow):
 
         self.paths = app_paths().ensure()
         self.settings = Settings.load()
-        self.ctx = BackendContext(ModelManager(), RuntimeManager(), self.settings.license_profile,
-                                  self.settings.allow_cpu)
+        self.ctx = BackendContext(ModelManager(), RuntimeManager(), self.settings.license_profile)
         self.hw = None
         self.queue = JobQueue(self.ctx, lambda: self.hw)
         self.installer = ComponentInstaller(self.ctx, lambda: self.settings.hf_token)
@@ -158,6 +159,7 @@ class MainWindow(QMainWindow):
         self.nav.setCurrentRow(1)
 
         self.create.openComponents.connect(lambda: self.go("Components"))
+        self.create.installWanted.connect(self._install)
         self.results.exploreScene.connect(lambda p: self.open_scene(Path(p)))
         self.components.changed.connect(self._components_changed)
         self.settings_page.changed.connect(self._components_changed)
@@ -188,7 +190,11 @@ class MainWindow(QMainWindow):
         dlg = WelcomeDialog(self, self.hw)
         if dlg.exec() == QDialog.Accepted:
             self.go("Components")
-            self.components.install_recommended()
+            self.components.install_all()
+
+    def _install(self, ids: list) -> None:
+        self.go("Components")
+        self.components.install(ids)
 
     def _components_changed(self) -> None:
         self.create.refresh_backends()

@@ -6,10 +6,10 @@ the backend provides metric scale. Backends with other conventions convert in
 their adapter.
 
 Provenance codes (never conflate observed and generated geometry):
-    0 OBSERVED   — reconstructed from multiple observations (multi-view)
-    1 INFERRED   — seen in the input but depth/shape is predicted (monocular)
-    2 GENERATIVE — hallucinated by a generative completion model
-    3 UNKNOWN    — backend could not say
+    0 OBSERVED   — seen from several places and measured from them (no engine of 3.0 does this)
+    1 INFERRED   — the picture shows it; its depth/shape is predicted from that one view
+    2 GENERATIVE — not in the picture: imagined by a generative model
+    3 UNKNOWN    — not in the picture: a continuation of what is around it, or a file that does not say
 """
 
 from __future__ import annotations

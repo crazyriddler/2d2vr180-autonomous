@@ -1,7 +1,8 @@
 """Splats handed from the engines to the app (2D2VR 3.0): one .npz file. numpy only.
 
 Arrays of N rows: means (3, metres), scales (3, metres, linear), quats (4: w, x, y, z), colors (3, sRGB in [0, 1]),
-opacity ([0, 1]), provenance (uint8: 0 observed, 1 inferred, 2 generated, 3 unknown, as in twod2vr/scene.py).
+opacity ([0, 1]), provenance (uint8, as in twod2vr/scene.py: 1 the picture shows it and its depth is predicted, 2 drawn by a
+generative model, 3 a continuation of what is around it, not seen; 0 seen from several places, which no engine does yet).
 "camera" and "meta" are JSON texts: the camera the picture was taken with (OpenCV, pixels) and free-form notes.
 The splats are in that camera's frame: x to the right, y down, z forward, the camera at the origin.
 """

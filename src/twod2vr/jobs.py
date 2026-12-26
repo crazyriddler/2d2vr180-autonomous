@@ -1,5 +1,5 @@
-"""Job system: ingest → select → reconstruct (Real 3D for a photo, a splat video for a video) → export →
-validate → run_report.json.
+"""Job system: read the photo or video → choose the engine (selector.py) → make the splats (backends/) → check them →
+run_report.json.
 
 A report is written for every job, including failed and cancelled ones.
 Jobs run in the calling thread (CLI) or a worker thread (GUI); cancellation is
@@ -22,11 +22,11 @@ from typing import Callable
 
 import numpy as np
 
-from . import __version__
-from .backends.base import BackendContext, BackendError, BackendResult, JobCancelled, JobInput
+from . import __version__, plans
+from .backends.base import Backend, BackendContext, BackendError, BackendResult, JobCancelled, JobInput
 from .hardware import HardwareReport, probe
 from .media import (MediaError, classify_path, exif_hfov_deg, extract_audio, extract_frames_fps, find_ffmpeg,
-                    load_image, probe_video)
+                    load_image, one_shot, probe_video)
 from .paths import app_paths, config_dir
 from .selector import select
 
@@ -35,15 +35,15 @@ EventFn = Callable[[dict], None]
 
 @dataclass
 class JobOptions:
-    mode: str = "auto"                   # auto | quality | fast (photos: backends/locked.PHOTO_PLANS)
-    backend: str | None = None           # force a backend id
+    coverage: str = plans.DEFAULTS["coverage"]       # front | half | full (plans.py says what each one means)
+    subject: str = plans.DEFAULTS["subject"]         # auto | person | object: whose sides, for half and full
+    background: str = plans.DEFAULTS["background"]   # none | scene: only the subject, or standing in its scene
+    quality: str = plans.DEFAULTS["quality"]         # preview | standard | maximum
     license_profile: str = "personal_research"
-    output_dir: str | None = None        # copy final outputs here too
-    allow_cpu: bool = False              # allow CPU inference for cpu-capable backends (slow)
-    ipd_mm: float = 63.0                 # the people's eyes are scaled to this distance (real-world scale)
-    video_fps: float = 0.0               # splat video: frames per second (0 = the video's own, up to 24)
-    video_seconds: float = 0.0           # splat video: how much of the video (0 = all of it)
-    video_start_s: float = 0.0           # splat video: where to start in the video
+    output_dir: str | None = None        # copy the results here too
+    video_fps: float = 0.0               # Front only: frames per second (0 = the video's own, up to 30)
+    video_seconds: float = 0.0           # how much of the video (0 = as much as the engine can take)
+    video_start_s: float = 0.0           # where to start in the video
 
     @classmethod
     def from_dict(cls, d: dict) -> "JobOptions":
@@ -52,28 +52,14 @@ class JobOptions:
         return cls(**{k: v for k, v in (d or {}).items() if k in names})
 
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".heic"}
-
-
-def expand_inputs(paths) -> list[Path]:
-    """A file, several files, or a folder of photos → list of input files."""
-    if isinstance(paths, (str, Path)):
-        paths = [paths]
-    out: list[Path] = []
-    for p in map(Path, paths):
-        if p.is_dir():
-            out += sorted(q for q in p.iterdir() if q.suffix.lower() in IMAGE_EXTS)
-        else:
-            out.append(p)
-    return out
+PHOTO_SIDE = 8192            # larger photos are reduced: no engine uses more
 
 
 class Job:
-    def __init__(self, input_path, options: JobOptions | None = None, jobs_root: Path | None = None):
-        """``input_path``: one photo/video, a list of photos of the same scene, or a folder of photos."""
+    def __init__(self, input_path: str | Path, options: JobOptions | None = None, jobs_root: Path | None = None):
+        """``input_path``: one photo or video."""
         self.id = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
-        self.inputs = expand_inputs(input_path) or [Path(input_path)]
-        self.input = self.inputs[0]
+        self.input = Path(input_path)
         self.options = options or JobOptions()
         self.dir = (jobs_root or app_paths().jobs) / self.id
         self.state = "queued"
@@ -90,7 +76,7 @@ class Job:
         return self._cancel.is_set()
 
 
-def _sha256(path: Path, limit: int | None = None) -> str:
+def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
         while True:
@@ -115,11 +101,15 @@ def upstream_commits(names: list[str]) -> dict:
 
 def write_export_readme(export: Path, report: dict) -> None:
     """Plain-language guide to the files a job produced (README.txt in the export folder)."""
-    out = report.get("outputs") or {}
-    lines = [f"2D2VR results for {Path((report.get('input') or {}).get('path', '')).name}", ""]
+    out, extra = report.get("outputs") or {}, (report.get("backend") or {}).get("extra") or {}
+    c = plans.clean(extra)
+    kind = f"{plans.NAMES[c['coverage']]}, {plans.NAMES[c['quality']]} quality"
+    if c["coverage"] != "front":
+        kind += f", {plans.NAMES[c['background']].lower()}"
+    lines = [f"2D2VR results for {Path((report.get('input') or {}).get('path', '')).name}", f"({kind})", ""]
     if out.get("splv"):
         lines += ["SPLAT VIDEO (play it in the app's 3D viewer, or with 'View in VR')",
-                  "  scene.splv   The video in 3D: every frame is a Gaussian splat, with the sound. Plays in 2D2VR",
+                  "  scene.splv   The video in 3D: every frame is made of Gaussian splats, with the sound. Plays in 2D2VR",
                   "               (3D viewer and 'View in VR', which streams it to the headset's browser).",
                   "  scene.ply    The first frame as a still splat, standard 3DGS format (SuperSplat, Postshot,",
                   "               Blender and most splat viewers).",
@@ -128,22 +118,23 @@ def write_export_readme(export: Path, report: dict) -> None:
         lines += ["3D SCENE (explore it in the app's 3D viewer, or with 'View in VR')",
                   "  scene.ply    Gaussian splat, standard 3DGS format. Opens in SuperSplat (superspl.at/editor),",
                   "               Postshot, Polycam, Luma, Blender (3DGS add-ons) and most splat viewers.",
-                  "  scene.splat  Same splat in the compact web format (antimatter15 / many web viewers).",
-                  "  views_sheet.png  The splat seen from a few moved positions (a quick check of the 3D)."]
-    if out.get("relief"):
-        lines += ["  relief.png   The photo's depth at each step, shaded so its relief shows: MoGe-3, with Apple",
-                  "               Depth Pro, with the people's shape, and the final one (fine relief from the",
-                  "               surface normals, clean depth edges)."]
-    if out.get("obj"):
-        lines += ["  scene.obj    Triangle mesh with scene.mtl + scene_texture.png (Blender, MeshLab, 3D printing…)."]
-    lines += ["  _2d2vr\\   Metadata the app uses (cameras, which parts are observed/inferred). Keep it next to",
-              "               scene.ply if you want to reopen the scene in 2D2VR; other programs ignore it.", "",
+                  "  scene.splat  Same splat in the compact web format (antimatter15 / many web viewers)."]
+    pictures = {"views_sheet": "The result seen from the camera's own place and from a few others: a quick check of the 3D.",
+                "around": "The result seen from all around.",
+                "views": "The views around the person as the AI drew them; those with a red frame were not used.",
+                "body": "The body that was found in the picture: skin, skeleton and outline.",
+                "relief": "The measured depth, shaded so that its relief shows: as measured, and as used."}
+    lines += [f"  {Path(out[k]).name:<13}{text}" for k, text in pictures.items() if out.get(k)]
+    lines += ["  _2d2vr\\      What the app needs to open the scene again (cameras, and which parts were seen or imagined).",
+              "               Keep it next to scene.ply; other programs ignore it.", "",
               "WALK AROUND THE SPLAT IN VR (6DoF)",
               "  In the app: Results → 'View in VR'. Connect the headset to this PC first (Quest Link,",
               "  Air Link, Virtual Desktop or SteamVR), then press ENTER VR in the page that opens.",
-              "  Controllers: A / X smaller, B / Y bigger (if the people do not look life-size), thumbstick",
-              "  click resets; trigger plays / pauses a splat video.", "",
-              "Details of this run: ../run_report.json"]
+              "  Controllers: A / X smaller, B / Y bigger, thumbstick click: back to the ideal view;",
+              "  trigger plays / pauses a splat video."]
+    if c["coverage"] == "front":
+        lines += ["  This one is made to be seen from the front: move your head, but do not walk around it."]
+    lines += ["", "Details of this run: ../run_report.json"]
     try:
         (export / "README.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     except OSError:
@@ -161,7 +152,6 @@ class JobRunner:
         job.dir.mkdir(parents=True, exist_ok=True)
         opts = job.options
         self.ctx.license_profile = opts.license_profile
-        self.ctx.allow_cpu = opts.allow_cpu
         timings: dict[str, float] = {}
         warnings: list[str] = []
         logs: list[str] = []
@@ -176,10 +166,10 @@ class JobRunner:
         log_file = open(job.dir / "job.log", "a", encoding="utf-8")
 
         def emit(kind: str, **kw) -> None:
-            ev = {"event": kind, "job": job.id, **kw}
-            if kind == "progress":
-                job.progress = float(kw.get("value", job.progress))
+            if kind == "progress":              # a stage that is tried again starts over; the bar does not go back
+                job.progress = kw["value"] = max(job.progress, float(kw.get("value", 0)))
                 job.message = kw.get("message", job.message)
+            ev = {"event": kind, "job": job.id, **kw}
             if kind in ("log", "warning", "progress"):
                 log_file.write(f"[{time.strftime('%H:%M:%S')}] {kind}: {kw.get('message', '')}\n")
                 log_file.flush()
@@ -218,11 +208,8 @@ class JobRunner:
             stage("hardware")
 
             # ---------------------------------------------------- ingest
-            for p in job.inputs:
-                if not p.exists():
-                    raise MediaError(f"Input not found: {p}")
-            if len(job.inputs) > 1:
-                raise MediaError("One photo or video per job: add the others as their own jobs.")
+            if not job.input.exists():
+                raise MediaError(f"Input not found: {job.input}")
             kind = classify_path(job.input)
             report["input"] = {"path": str(job.input), "type": kind, "size_bytes": job.input.stat().st_size,
                                "sha256": _sha256(job.input)}
@@ -233,7 +220,7 @@ class JobRunner:
                 frames_dir.mkdir(parents=True, exist_ok=True)
                 from PIL import Image
 
-                img = load_image(job.input)
+                img = load_image(job.input, max_side=PHOTO_SIDE)
                 ref = frames_dir / "frame_00000.png"
                 Image.fromarray(img).save(ref)
                 inp.frames.append(ref)
@@ -248,31 +235,33 @@ class JobRunner:
             check_cancel()
             stage("ingest")
 
-            # ---------------------------------------------------- select
-            sel = select(inp, hw, self.ctx, opts.mode, opts.backend)
+            # ---------------------------------------------------- choose the engine
+            sel = select(inp, hw, self.ctx, asdict(opts))
             report["selection"] = sel.to_dict()
             if sel.backend is None:
-                reasons = "; ".join(f"{r['backend']}: {', '.join(r['reasons'])}" for r in sel.rejected)
-                raise BackendError("No backend can process this input on this machine. " + reasons,
-                                   code="no_backend")
-            backend = sel.backend
-            log(f"selected backend: {backend.display_name}")
+                raise BackendError("This cannot be made on this computer as it is. " + "; ".join(
+                    f"{r['name']}: {', '.join(r['reasons'])}" for r in sel.rejected), code="no_backend")
             warnings += sel.notes
 
             audio_path = None
             if kind == "video":
-                from .backends.video_splat import FRAME_SIDE, video_plan
-
                 info = report["input"]["video"]
                 dur = float(info.get("duration_s") or 0) or None
-                fps, secs = video_plan(opts.mode, opts.video_fps, opts.video_seconds, info["fps"], dur)
+                fps, secs, side = sel.backend.clip(asdict(opts), info["fps"], dur)
                 start = min(max(opts.video_start_s, 0.0), max((dur or secs) - 1.0 / fps, 0.0))
                 if dur:
                     secs = min(secs, dur - start)
                 emit("progress", value=0.05, message=f"extracting {secs:.1f} s of video at {fps:g} fps")
                 inp.frames = extract_frames_fps(job.input, frames_dir, fps, max(1, int(round(secs * fps))),
-                                                max_side=FRAME_SIDE, start_s=start, ext="jpg")
+                                                max_side=side, start_s=start, ext="jpg")
                 inp.fps = fps
+                if opts.coverage != "front":            # the same person must be followed from the first frame to the last
+                    first, end = one_shot(inp.frames)
+                    if end - first < len(inp.frames):
+                        warnings.append(f"The video changes shot there: only the {(end - first) / fps:.1f} s from {start + first / fps:.1f} s "
+                                        "on, which are one shot, were used.")
+                        log(warnings[-1])
+                        inp.frames, start = inp.frames[first:end], start + first / fps
                 used = len(inp.frames) / fps
                 audio_path = extract_audio(job.input, job.dir / "audio", start, used)
                 report["processing"] = {"video_fps": fps, "video_start_s": round(start, 3),
@@ -280,33 +269,25 @@ class JobRunner:
                                         "audio": audio_path is not None}
                 if dur and (start > 0.05 or start + used < dur - 0.5):
                     log(f"using {used:.1f} s of the {dur:.1f} s video (from {start:.1f} s)")
+                if opts.coverage != "front" and opts.video_fps and abs(opts.video_fps - fps) > 0.1:
+                    log(f"180° and 360° always use the video's own rate ({fps:g} fps)")
                 log(f"{len(inp.frames)} frames prepared")
             check_cancel()
-            est = backend.estimate(inp, hw, {"mode": opts.mode})
-            report["estimate"] = asdict(est)
             stage("select_and_prepare_input")
 
-            # ---------------------------------------------------- reconstruct
-            ref_index = 0
-            bopts = {"mode": opts.mode, "log": log, "reference_frame_index": ref_index, "fps": inp.fps,
-                     "ipd_mm": opts.ipd_mm,
-                     "audio_path": str(audio_path) if audio_path else None,
+            # ---------------------------------------------------- make the splats
+            bopts = {**asdict(opts), "log": log, "fps": inp.fps, "audio_path": str(audio_path) if audio_path else None,
                      "video_start_s": report.get("processing", {}).get("video_start_s", 0.0),
                      "hfov_deg": exif_hfov_deg(job.input) if kind == "photo" else None}
             if bopts["hfov_deg"]:
                 log(f"EXIF field of view: {bopts['hfov_deg']:.1f}°")
-            backend.prepare(self.ctx, bopts)
-            emit("progress", value=0.1, message=f"reconstructing with {backend.display_name}")
-            result = backend.run(inp, self.ctx, bopts,
-                                 lambda v, m: emit("progress", value=0.1 + 0.85 * v, message=m),
-                                 lambda: job.cancelled)
+            result, backend = self._make([sel.backend, *sel.others], sel, inp, bopts, report, emit, log, lambda: job.cancelled)
             report["backend"] = {"id": backend.id, "name": backend.display_name, "maturity": backend.maturity,
                                  "commercial_use": backend.commercial_use,
                                  "upstream": upstream_commits(backend.upstream),
                                  "runtime": backend.runtime_id,
                                  "worker_env": result.worker_env}
             result.extra.setdefault("hfov_deg", bopts["hfov_deg"])
-            result.extra.setdefault("reference_frame_index", ref_index)
             report["backend"]["extra"] = {k: v for k, v in result.extra.items()
                                           if isinstance(v, (str, int, float, bool, dict, list, type(None)))}
             report["models"] = result.models_used
@@ -334,7 +315,8 @@ class JobRunner:
                 outputs.update(splv=result.extra["splv"], frames=result.extra.get("frames"),
                                fps=result.extra.get("fps"), splats_per_frame=result.extra.get("splats_per_frame"),
                                audio=result.extra.get("audio"))
-            report["validation"] = self._validate_source_view(scene, inp, ref_index)
+            whole = result.extra.get("coverage") == "front" or result.extra.get("background") == "scene"
+            report["validation"] = self._validate_source_view(scene, inp, whole)
             stage("export_validate")
             check_cancel()
             report["outputs"] = outputs
@@ -387,6 +369,27 @@ class JobRunner:
         return report
 
     # ------------------------------------------------------------------ helpers
+    def _make(self, engines: list[Backend], sel, inp: JobInput, bopts: dict, report: dict, emit, log,
+              cancelled) -> tuple[BackendResult, Backend]:
+        """Runs the chosen engine; when the one for people finds nobody in a photo, the next one takes it."""
+        for i, backend in enumerate(engines):
+            log(f"engine: {backend.display_name}")
+            report["estimate"] = asdict(backend.estimate(inp, self._hw, bopts))
+            report["selection"]["backend"] = backend.id
+            backend.prepare(self.ctx, bopts)
+            emit("progress", value=0.1, message=backend.display_name)
+            try:
+                return backend.run(inp, self.ctx, bopts, lambda v, m: emit("progress", value=0.1 + 0.85 * v, message=m), cancelled), backend
+            except BackendError as e:
+                if e.code != "no_person" or i + 1 == len(engines):
+                    why = next((r["reasons"] for r in sel.rejected if r["backend"] == "object"), None)
+                    if e.code == "no_person" and why:
+                        raise BackendError(f"{e} The engine for objects could make this photo, but it is not ready: {', '.join(why)}.",
+                                           code="no_person") from e
+                    raise
+                log(f"{e} It is made with the engine for objects and animals instead.")
+        raise BackendError("no engine", code="no_backend")          # never reached: the list is not empty
+
     @staticmethod
     def _memory_check(report: dict, log, warnings: list) -> None:
         """Stop worker processes left over from earlier jobs and say how much memory is left (Windows needs
@@ -416,21 +419,22 @@ class JobRunner:
             raise BackendError(f"Insufficient disk space: {hw.disk_free_mib} MiB free, about "
                                f"{need_mib:.0f} MiB needed in {hw.disk_path}.", code="low_disk")
 
-    def _validate_source_view(self, scene, inp: JobInput, ref_index: int = 0, cam=None) -> dict:
-        """Render the reference camera and compare with the source frame."""
+    def _validate_source_view(self, scene, inp: JobInput, whole: bool = True) -> dict:
+        """Draws the splats from the camera's own place and compares them with the picture, where they are. ``whole``: they
+        should fill the picture; if not, they are only the subject."""
         from PIL import Image
 
         from .render import render_pinhole
 
-        if (cam is None and not scene.cameras) or not inp.frames:
+        if not scene.cameras or not inp.frames:
             return {"source_view": "skipped (no reference camera)"}
-        cam = cam or scene.cameras[0]
-        if len(scene) > 1_500_000:          # maximum-detail photos: a sample is enough for this check
+        cam = scene.cameras[0]
+        if len(scene) > 1_500_000:          # a sample is enough for this check
             idx = np.sort(np.random.default_rng(0).choice(len(scene), 1_500_000, replace=False))
             sub = scene.subset(idx)
             sub.scales = sub.scales * np.float32(np.sqrt(len(scene) / len(idx)))
             scene = sub
-        src = np.asarray(Image.open(inp.frames[min(ref_index, len(inp.frames) - 1)]).convert("RGB"))
+        src = np.asarray(Image.open(inp.frames[0]).convert("RGB"))
         s = min(1.0, 640 / max(cam.width, cam.height))
         w, h = max(8, int(cam.width * s)), max(8, int(cam.height * s))
         src_small = np.asarray(Image.fromarray(src).resize((w, h), Image.BILINEAR)).astype(np.float32)
@@ -440,6 +444,6 @@ class JobRunner:
             return {"source_view": "failed: nothing visible from the reference camera", "psnr_db": None}
         mse = float(np.mean((r.rgb.astype(np.float32)[cov] - src_small[cov]) ** 2))
         psnr = 10 * np.log10(255.0 ** 2 / max(mse, 1e-6))
-        return {"source_view": "ok" if psnr > 18 and cov.mean() > 0.8 else "degraded",
+        return {"source_view": "ok" if psnr > 18 and cov.mean() > (0.8 if whole else 0.005) else "degraded",
                 "psnr_db": round(float(psnr), 2), "covered_fraction": round(float(cov.mean()), 4),
                 "renderer": "cpu-reference (opaque isotropic splats)", "resolution": [w, h]}

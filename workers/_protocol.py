@@ -10,7 +10,7 @@ with ``@@2D2VR `` so that library chatter on stdout is ignored safely:
     {"event": "result", ...}          # exactly once on success
     {"event": "error", "code": "...", "message": "..."}   # exit code != 0
 
-Error codes: oom, cuda_unavailable, model_missing, bad_input, upstream_error.
+Error codes: oom, cuda_unavailable, model_missing, bad_input, no_person, upstream_error.
 """
 
 import json
@@ -21,7 +21,12 @@ PREFIX = "@@2D2VR "
 
 
 class BadInput(Exception):
-    """The picture or the options cannot give a result; the message is shown to the user as it is."""
+    """The picture or the options cannot give a result; the message is shown to the user as it is. The code tells the app
+    what else it can do: after "no_person" it may try the engine for objects."""
+
+    def __init__(self, message, code="bad_input"):
+        super().__init__(message)
+        self.code = code
 
 
 def plain(x):
@@ -110,7 +115,7 @@ def run(main):
         elif isinstance(e, FileNotFoundError):
             code = "model_missing"
         elif isinstance(e, BadInput):
-            emit("error", code="bad_input", message=msg)
+            emit("error", code=e.code, message=msg)
             sys.exit(1)
         emit("error", code=code, message=f"{name}: {msg}", traceback=traceback.format_exc()[-4000:])
         sys.exit(1)

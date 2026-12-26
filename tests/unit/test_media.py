@@ -1,8 +1,7 @@
 import numpy as np
 import pytest
 
-from twod2vr.media import (MediaError, analyze_frames, analyze_video, classify_path, load_image,
-                              parse_ffmpeg_probe, phase_correlation, probe_video)
+from twod2vr.media import MediaError, classify_path, load_image, one_shot, parse_ffmpeg_probe, probe_video, still
 
 
 def test_classify(tmp_path):
@@ -20,14 +19,6 @@ def test_corrupted_image(tmp_path):
         load_image(p)
 
 
-def test_phase_correlation_recovers_shift():
-    rng = np.random.default_rng(0)
-    a = rng.integers(0, 255, (96, 128)).astype(np.uint8)
-    b = np.roll(a, (3, -5), axis=(0, 1))
-    dy, dx, _ = phase_correlation(a, b)
-    assert (dy, dx) == (3, -5)
-
-
 def test_parse_probe_rotation():
     txt = ("Duration: 00:00:12.50, start: 0.000000, bitrate: 9000 kb/s\n"
            "  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709), 1920x1080, "
@@ -38,31 +29,41 @@ def test_parse_probe_rotation():
     assert info.fps == pytest.approx(29.97) and info.duration_s == pytest.approx(12.5)
 
 
-def test_static_scene_uses_one_frame(videos):
-    an = analyze_video(videos["static"])
-    assert an.kind == "static_scene"
-    assert len(an.keyframes) == 1 and an.redundant_fraction > 0.9
+def test_a_still_of_a_video(videos, tmp_path):
+    import io
+
+    from PIL import Image
+
+    red = []
+    for at in (0.0, 2.5):
+        im = np.asarray(Image.open(io.BytesIO(still(videos["dynamic"], at)))).astype(int)
+        assert im.shape == (240, 160, 3)
+        red.append(np.flatnonzero(((im[60] - [255, 0, 0]) ** 2).sum(-1) < 3000).mean())
+    assert red[1] > red[0] + 60                                          # the square moves 2 pixels a frame, 15 a second
+    assert max(Image.open(io.BytesIO(still(videos["dynamic"], 0, max_side=80))).size) == 80
+    (tmp_path / "bad.mp4").write_bytes(b"nothing")
+    assert still(tmp_path / "bad.mp4") is None
 
 
-def test_static_camera_dynamic(videos):
-    an = analyze_video(videos["dynamic"])
-    assert an.camera_motion == "static"
-    assert an.kind == "static_camera_dynamic"
+def test_only_one_shot_is_used(tmp_path):
+    from PIL import Image
 
-
-def test_moving_camera(videos):
-    an = analyze_video(videos["pan"])
-    assert an.kind == "moving_camera"
-    assert 3 <= len(an.keyframes) < an.sampled_frames
-    assert an.keyframes == sorted(an.keyframes)
-
-
-def test_scene_cut_detected():
     rng = np.random.default_rng(0)
-    a = rng.integers(0, 255, (60, 80)).astype(np.uint8)
-    b = rng.integers(0, 255, (60, 80)).astype(np.uint8)
-    an = analyze_frames([a] * 10 + [b] * 10, sample_fps=10, src_fps=10)
-    assert an.cuts == [10]
+    a, b = (np.kron(rng.integers(0, 255, (30, 40)), np.ones((8, 8))).astype(np.uint8) for _ in range(2))
+
+    def write(name, pictures):
+        out = []
+        for i, x in enumerate(pictures):
+            out.append(tmp_path / f"{name}{i:03d}.jpg")
+            Image.fromarray(x).save(out[-1], quality=92)
+        return out
+    moving = [np.roll(a, 2 * i, 1) for i in range(20)]                  # the camera pans: one shot
+    assert one_shot(write("pan", moving)) == (0, 20)
+    assert one_shot(write("cut", moving + [np.roll(b, 2 * i, 1) for i in range(10)])) == (0, 20)
+    assert one_shot(write("late", moving[:4] + [np.roll(b, 2 * i, 1) for i in range(30)])) == (4, 34)        # it starts right before a cut
+    flash = moving[:10] + [np.full_like(a, 250)] + moving[11:]
+    assert one_shot(write("flash", flash)) == (0, 20)
+    assert one_shot(write("two", moving[:2])) == (0, 2)
 
 
 def test_corrupted_video(tmp_path):

@@ -97,6 +97,8 @@ def sha256_file(path: Path, chunk: int = 1 << 22) -> str:
 
 
 class ModelManager:
+    RETRIES, PAUSE = 6, 1.0         # a download that breaks is tried again after 2, 4, 8… pauses (seconds)
+
     def __init__(self, root: Path | None = None, manifest: list[ModelEntry] | None = None,
                  opener: Callable[..., object] | None = None):
         self.root = Path(root) if root else app_paths().models
@@ -285,52 +287,48 @@ class ModelManager:
                     h.update(b)
                     have += len(b)
         headers = {"User-Agent": "2D2VR-model-manager"}
-        if have:
-            headers["Range"] = f"bytes={have}-"
         if hf_token and "huggingface.co" in f.url:
             headers["Authorization"] = f"Bearer {hf_token}"
-        req = urllib.request.Request(f.url, headers=headers)
-        attempts = 0
+        failures = 0                                    # in a row without receiving anything new
         while True:
+            before, why = have, "the server closed the connection"
             try:
-                resp = self._open(req, timeout=60)
-                break
+                req = urllib.request.Request(f.url, headers={**headers, "Range": f"bytes={have}-"} if have else headers)
+                with self._open(req, timeout=60) as resp:
+                    if have and getattr(resp, "status", 200) == 200:        # the server ignored the range: from the start
+                        h, have = hashlib.sha256(), 0
+                    with open(part, "ab" if have else "wb") as out:
+                        while True:
+                            if cancel and cancel():
+                                raise ModelError("Download cancelled; partial data kept for resume.")
+                            b = resp.read(1 << 20)
+                            if not b:
+                                break
+                            out.write(b)
+                            h.update(b)
+                            have += len(b)
+                            progress(have, None)
+                if not f.size_bytes or have >= f.size_bytes:
+                    break
             except urllib.error.HTTPError as ex:
-                if ex.code == 416 and have:  # already complete
-                    resp = None
+                if ex.code == 416 and have:             # already complete
                     break
                 if ex.code in (401, 403):
                     raise ModelError(f"Access denied by {f.url} (HTTP {ex.code}). The model may be gated: "
                                      "accept its terms on the host and provide an access token.") from ex
-                raise ModelError(f"Download failed: HTTP {ex.code} for {f.url}") from ex
-            except (urllib.error.URLError, TimeoutError, OSError) as ex:
-                attempts += 1
-                if attempts >= 4:
-                    raise ModelError(f"Network error downloading {f.url}: {ex}. Partial data kept; "
-                                     "the next attempt resumes.") from ex
-                time.sleep(2 ** attempts)
-        if resp is not None:
-            code = getattr(resp, "status", 200)
-            mode = "ab"
-            if have and code == 200:  # server ignored Range: restart
-                h = hashlib.sha256()
-                have = 0
-                mode = "wb"
-            with resp, open(part, mode) as out:
-                while True:
-                    if cancel and cancel():
-                        raise ModelError("Download cancelled; partial data kept for resume.")
-                    try:
-                        b = resp.read(1 << 20)
-                    except (http.client.HTTPException, OSError) as ex:
-                        raise ModelError(f"Connection lost after {have} bytes ({type(ex).__name__}); "
-                                         "partial data kept, the next attempt resumes.") from ex
-                    if not b:
-                        break
-                    out.write(b)
-                    h.update(b)
-                    have += len(b)
-                    progress(have, None)
+                if ex.code < 500 and ex.code != 429:
+                    raise ModelError(f"Download failed: HTTP {ex.code} for {f.url}") from ex
+                why = f"HTTP {ex.code}"
+            except (http.client.HTTPException, OSError) as ex:
+                why = f"{type(ex).__name__}: {ex}"
+            failures = 1 if have > before else failures + 1
+            if failures >= self.RETRIES:
+                raise ModelError(f"The download of {f.path} stopped at {have / 1e9:.2f} GB ({why}). What was received is kept: "
+                                 "install it again to go on from there.")
+            for _ in range(2 ** failures):              # a dropped connection goes on by itself
+                if cancel and cancel():
+                    raise ModelError("Download cancelled; partial data kept for resume.")
+                time.sleep(self.PAUSE)
         if f.size_bytes and have != f.size_bytes:
             raise ModelError(f"{f.path}: size {have} != expected {f.size_bytes}; partial data kept.")
         os.replace(part, target)

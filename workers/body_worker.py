@@ -39,27 +39,26 @@ def key_frames(n, most=5):
 
 def measure_scene(req, pictures, device, torch):
     """MoGe-3 on the key frames → (field of view, how it was chosen, {frame: (depth, normals) at up to 1024 px})."""
-    import moge_worker as mw
+    import metric_depth as md
     import numpy as np
-    import precision as pr
 
     keys = key_frames(len(pictures))
     moge = load_moge(req["moge_path"], device)
     small = {k: fit_side(pictures[k], int(req.get("moge_max_side", 1024))) for k in keys}
 
     def look(img, fov):
-        depth, normal, _, K = mw.moge_pass(moge, img, fov, 9, False, "v3", True, int(req.get("refine_steps", 2)), device, torch)
-        return depth, normal, mw.fov_of(K, img.shape[1])
+        depth, normal, _, K = md.moge_pass(moge, img, fov, 9, False, int(req.get("refine_steps", 2)), device, torch)
+        return depth, normal, md.fov_of(K, img.shape[1])
 
     first = {k: look(small[k], None) for k in keys}
     guess = float(np.median([f[2] for f in first.values()]))
-    fov, _, note = pr.lens_choice(req.get("fov_x"), {"MoGe": guess})
+    fov, _, note = md.lens_choice(req.get("fov_x"), {"MoGe": guess})
     out = {}
     for k, (depth, normal, own) in first.items():
         if abs(own - fov) > 0.02 * fov:
             depth, normal, _ = look(small[k], fov)
         if normal is None:
-            normal = pr.normals_from_depth(depth, small[k].shape[1] / 2 / math.tan(math.radians(fov) / 2))
+            normal = md.normals_from_depth(depth, small[k].shape[1] / 2 / math.tan(math.radians(fov) / 2))
         out[k] = depth, normal
     return float(fov), note, out
 
@@ -78,10 +77,11 @@ def find_person(req, pictures, device, torch):
     del net
     everyone = np.stack(small)
     person, most = bw.main_person(everyone, log)
-    if person is None or person.any((1, 2)).mean() < 0.8:
-        raise BadInput("No person was found in the picture. Views around someone need one person that can be seen well; "
-                       "for anything else choose the Front mode." if person is None else
-                       "The person is only visible in part of the clip. Choose a stretch in which they are always seen.")
+    if person is None:
+        raise BadInput("No person was found. Views around someone need one person that can be seen well; for anything else "
+                       "choose Front.", "no_person")
+    if person.any((1, 2)).mean() < 0.8:
+        raise BadInput("The person is only visible in part of the clip. Choose a stretch in which they are always seen.")
     return person, everyone & ~person, most
 
 
@@ -245,6 +245,9 @@ def make(req, device, torch):
     ratios = [r for k, (depth, _) in scene.items() if (r := distance_ratio(
         depth, surface[k], mask_at(person[k], depth.shape), np.diag([depth.shape[1] / w, depth.shape[0] / h, 1]) @ K))]
     fits = [_overlap(surface[k], faces, K, mask_at(person[k], (h, w))) for k in key_frames(n)]
+    if np.median(fits) < 0.25:
+        raise BadInput("What was found does not have the shape of a person. Views around someone need one person that can be "
+                       "seen well; for anything else choose Front.", "no_person")
     if np.median(fits) < 0.5:
         log(f"the body model does not match the person well (overlap {np.median(fits):.0%}); the result may be poor")
 
@@ -256,7 +259,7 @@ def make(req, device, torch):
         targets, proposals, framing = bw.cameras(on_stage, skin_on_stage, points, seen, K, masks, plan)
     except ValueError as e:
         raise BadInput("The person cannot be seen well enough for views around them: at least the head and both shoulders "
-                       f"must be in the picture. Choose the Front mode for this one. ({e})") from e
+                       f"must be in the picture. Choose Front for this one. ({e})") from e
     log(f"{framing['input_framing']['label'].replace('_', ' ')}, filmed from {source_yaw:.0f}° (0 = from the front); "
         f"cameras {framing['radius']:.2f} m away")
 

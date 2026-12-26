@@ -1,9 +1,4 @@
-"""Media ingestion: input classification, FFmpeg I/O, video analysis.
-
-Video analysis exists so the pipeline selector never burns ten minutes on 500
-nearly identical frames: a fixed camera looking at a static scene carries no
-more geometric information than its sharpest frame.
-"""
+"""Photos and videos in: what kind of file it is, what FFmpeg says of it, its frames, its sound and the lens in its EXIF."""
 
 from __future__ import annotations
 
@@ -12,7 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -141,215 +136,24 @@ def probe_video(path: Path) -> VideoInfo:
     return parse_ffmpeg_probe(proc.stderr)
 
 
-def iter_video_frames(path: Path, width: int | None = None, fps: float | None = None,
-                      gray: bool = False, info: VideoInfo | None = None):
-    """Yield decoded frames as uint8 arrays using an FFmpeg rawvideo pipe."""
-    ff = require_ffmpeg()
-    info = info or probe_video(path)
-    if width and width < info.width:
-        w = width - width % 2
-        h = max(2, int(round(info.height * w / info.width / 2)) * 2)
-    else:
-        w, h = info.width, info.height
-    vf = []
-    if fps:
-        vf.append(f"fps={fps}")
-    vf.append(f"scale={w}:{h}:flags=area")
-    pix = "gray" if gray else "rgb24"
-    ch = 1 if gray else 3
-    cmd = [ff, "-hide_banner", "-loglevel", "error", "-i", str(path), "-vf", ",".join(vf),
-           "-f", "rawvideo", "-pix_fmt", pix, "-"]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            creationflags=_NO_WINDOW)
-    frame_bytes = w * h * ch
+def still(path: Path, seconds: float = 0.0, max_side: int = 640) -> bytes | None:
+    """A small JPEG of a video at that moment, to show where it starts; None if it cannot be read."""
+    ff = find_ffmpeg()
+    if not ff:
+        return None
+    cmd = [ff, "-hide_banner", "-loglevel", "error", "-ss", f"{max(seconds, 0):.3f}", "-i", str(path), "-frames:v", "1", "-vf",
+           f"scale='if(gt(iw,ih),min({max_side},iw),-2)':'if(gt(iw,ih),-2,min({max_side},ih))'", "-f", "image2pipe", "-c:v", "mjpeg", "-"]
     try:
-        assert proc.stdout is not None
-        while True:
-            buf = proc.stdout.read(frame_bytes)
-            if len(buf) < frame_bytes:
-                break
-            arr = np.frombuffer(buf, np.uint8).reshape(h, w) if gray else \
-                np.frombuffer(buf, np.uint8).reshape(h, w, 3)
-            yield arr
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait()
-
-
-def extract_frames(path: Path, indices: list[int], src_fps: float, out_dir: Path,
-                   max_side: int | None = None) -> list[Path]:
-    """Extract full-resolution frames at the given frame indices as PNG."""
-    ff = require_ffmpeg()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for n, idx in enumerate(indices):
-        t = idx / src_fps
-        out = out_dir / f"frame_{n:05d}.png"
-        vf = []
-        if max_side:
-            vf = ["-vf", f"scale='if(gt(iw,ih),min({max_side},iw),-2)':'if(gt(iw,ih),-2,min({max_side},ih))'"]
-        cmd = [ff, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.4f}", "-i", str(path),
-               *vf, "-frames:v", "1", str(out)]
-        r = subprocess.run(cmd, capture_output=True, text=True, creationflags=_NO_WINDOW)
-        if r.returncode != 0 or not out.exists():
-            raise MediaError(f"Failed to extract frame {idx}: {r.stderr.strip()[-300:]}")
-        paths.append(out)
-    return paths
-
-
-# ---------------------------------------------------------------- analysis
-
-def sharpness(gray: np.ndarray) -> float:
-    g = gray.astype(np.float32)
-    lap = -4 * g[1:-1, 1:-1] + g[:-2, 1:-1] + g[2:, 1:-1] + g[1:-1, :-2] + g[1:-1, 2:]
-    return float(lap.var())
-
-
-def phase_correlation(a: np.ndarray, b: np.ndarray) -> tuple[float, float, float]:
-    """Translation (dy, dx) of b relative to a and the peak strength (0..1)."""
-    a = a.astype(np.float32) - a.mean()
-    b = b.astype(np.float32) - b.mean()
-    win = np.outer(np.hanning(a.shape[0]), np.hanning(a.shape[1])).astype(np.float32)
-    fa = np.fft.rfft2(a * win)
-    fb = np.fft.rfft2(b * win)
-    r = fb * np.conj(fa)
-    r /= np.abs(r) + 1e-9
-    corr = np.fft.irfft2(r, s=a.shape)
-    idx = np.unravel_index(int(np.argmax(corr)), corr.shape)
-    peak = float(corr[idx])
-    dy, dx = idx
-    if dy > a.shape[0] // 2:
-        dy -= a.shape[0]
-    if dx > a.shape[1] // 2:
-        dx -= a.shape[1]
-    return float(dy), float(dx), peak
-
-
-@dataclass
-class VideoAnalysis:
-    info: dict
-    sampled_frames: int
-    sample_fps: float
-    camera_motion: str          # "static" | "moving"
-    scene_dynamics: str         # "static" | "dynamic"
-    kind: str                   # "static_scene" | "static_camera_dynamic" | "moving_camera"
-    median_shift_px: float
-    dynamic_fraction: float
-    cuts: list[int]             # source frame indices where a new shot starts
-    keyframes: list[int]        # source frame indices recommended for reconstruction
-    best_frame: int
-    redundant_fraction: float
-    notes: list[str] = field(default_factory=list)
-
-    def to_dict(self) -> dict:
-        return asdict(self)
-
-
-def analyze_frames(frames: list[np.ndarray], sample_fps: float, src_fps: float,
-                   max_keyframes: int = 80, motion_thresh: float = 0.004,
-                   dyn_thresh: float = 0.01) -> VideoAnalysis:
-    """Classify a sequence of small grayscale frames.
-
-    ``motion_thresh`` is the median inter-sample translation as a fraction of
-    frame width above which the camera is considered moving. ``dyn_thresh`` is
-    the fraction of pixels with significant temporal change above which a
-    static-camera shot is considered to contain moving subjects.
-    """
-    if not frames:
-        raise MediaError("Video contains no decodable frames.")
-    n = len(frames)
-    h, w = frames[0].shape
-    step = src_fps / sample_fps
-    src_idx = [min(int(round(i * step)), 10**9) for i in range(n)]
-    sharp = [sharpness(f) for f in frames]
-    notes: list[str] = []
-
-    shifts, diffs = [], []
-    for i in range(1, n):
-        dy, dx, _ = phase_correlation(frames[i - 1], frames[i])
-        shifts.append(float(np.hypot(dy, dx)))
-        diffs.append(float(np.mean(np.abs(frames[i].astype(np.int16) - frames[i - 1].astype(np.int16)))))
-
-    # Scene cuts: a difference far above the running typical level.
-    cuts: list[int] = []
-    if diffs:
-        med = float(np.median(diffs)) + 1.0
-        for i, d in enumerate(diffs, start=1):
-            if d > max(25.0, 6.0 * med):
-                cuts.append(src_idx[i])
-    if cuts:
-        notes.append(f"{len(cuts)} scene cut(s) detected; segments are reconstructed independently.")
-
-    median_shift = float(np.median(shifts)) if shifts else 0.0
-    moving = median_shift > motion_thresh * w
-
-    stack = np.stack(frames).astype(np.float32)
-    if n >= 3:
-        med_frame = np.median(stack, axis=0)
-        changed = np.abs(stack - med_frame) > 18.0
-        dyn_frac = float(np.mean(changed.mean(axis=0) > 0.1))
-    else:
-        dyn_frac = 0.0
-    dynamic = dyn_frac > dyn_thresh
-
-    best = src_idx[int(np.argmax(sharp))]
-    if moving:
-        kind = "moving_camera"
-        # Keep a frame whenever accumulated motion exceeds ~2% of the width,
-        # always keeping the first; prefer the sharper of neighbours.
-        keep = [0]
-        acc = 0.0
-        for i, s in enumerate(shifts, start=1):
-            acc += s
-            if acc >= 0.02 * w:
-                j = i if sharp[i] >= sharp[i - 1] or (i - 1) in keep else i - 1
-                if j not in keep:
-                    keep.append(j)
-                acc = 0.0
-        if len(keep) > max_keyframes:
-            sel = np.linspace(0, len(keep) - 1, max_keyframes).round().astype(int)
-            keep = [keep[k] for k in sel]
-        keyframes = [src_idx[k] for k in keep]
-        if len(keyframes) < 3:
-            notes.append("Camera moves very little; multi-view reconstruction may be weak.")
-    elif dynamic:
-        kind = "static_camera_dynamic"
-        keyframes = src_idx[:]  # every sample; per-frame processing
-        notes.append("Fixed camera with moving subjects: the 4D engine trains the background once from all "
-                     "frames and rebuilds what moves frame by frame.")
-    else:
-        kind = "static_scene"
-        keyframes = [best]
-        notes.append(f"Fixed camera and static scene: {n - 1} of {n} sampled frames show the same view; all of "
-                     "them refine one background (Real 3D on a video uses its sharpest frame).")
-    redundant = 1.0 - len(keyframes) / n
-    return VideoAnalysis(info={}, sampled_frames=n, sample_fps=sample_fps,
-                         camera_motion="moving" if moving else "static",
-                         scene_dynamics="dynamic" if dynamic else "static", kind=kind,
-                         median_shift_px=median_shift, dynamic_fraction=dyn_frac, cuts=cuts,
-                         keyframes=keyframes, best_frame=best, redundant_fraction=redundant, notes=notes)
-
-
-def analyze_video(path: Path, max_samples: int = 120, analysis_width: int = 192,
-                  max_keyframes: int = 80) -> VideoAnalysis:
-    info = probe_video(path)
-    dur = info.duration_s or 10.0
-    sample_fps = min(info.fps, max(0.5, max_samples / max(dur, 1e-3)))
-    frames = []
-    for f in iter_video_frames(path, width=analysis_width, fps=sample_fps, gray=True, info=info):
-        frames.append(f)
-        if len(frames) >= max_samples:
-            break
-    res = analyze_frames(frames, sample_fps, info.fps, max_keyframes=max_keyframes)
-    res.info = asdict(info)
-    return res
+        r = subprocess.run(cmd, capture_output=True, creationflags=_NO_WINDOW, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout or None
 
 
 def extract_frames_fps(path: Path, out_dir: Path, fps: float, max_frames: int,
                        max_side: int | None = None, start_s: float = 0.0, ext: str = "png") -> list[Path]:
-    """Extract frames at a fixed rate in a single FFmpeg pass, from ``start_s`` seconds on (``ext`` "jpg":
-    high-quality JPEG, a fifth of the disk of PNG for long videos)."""
+    """Frames at a fixed rate in a single FFmpeg pass, from ``start_s`` seconds on (``ext`` "jpg": high-quality JPEG, a fifth
+    of the disk of PNG for long videos)."""
     ff = require_ffmpeg()
     out_dir.mkdir(parents=True, exist_ok=True)
     vf = f"fps={fps}"
@@ -363,6 +167,36 @@ def extract_frames_fps(path: Path, out_dir: Path, fps: float, max_frames: int,
     if r.returncode != 0 or not frames:
         raise MediaError(f"Frame extraction failed: {r.stderr.strip()[-300:]}")
     return frames
+
+
+def one_shot(frames: list[Path], shortest: int = 12) -> tuple[int, int]:
+    """The part of some consecutive frames that is one shot, without cuts: (first, last + 1). It starts where they do, unless
+    a cut comes at once (within ``shortest`` frames): then after it. A flash is not a cut."""
+    small = []
+    for p in frames:
+        with Image.open(p) as im:
+            im.draft("L", (160, 160))                               # JPEG: decoded at an eighth of its size
+            small.append(np.asarray(im.convert("L").resize((64, 64), Image.BOX), np.float32))
+    n = len(small)
+    if n < 3:
+        return 0, n
+    change = lambda a, b: float(np.abs(small[a] - small[b]).mean())                                   # noqa: E731
+    steps = [change(i - 1, i) for i in range(1, n)]
+    much = max(20.0, 3.0 * (float(np.median(steps)) + 1.0))
+
+    def stays(i):
+        """After the jump to frame i, things do not go back to how they were just before, nor were they so shortly before."""
+        half = steps[i - 1] / 2
+        return all(change(i - 1, j) > half for j in range(i + 1, min(i + 4, n))) and \
+            all(change(j, i) > half for j in range(max(0, i - 4), i - 1))
+
+    cuts = [i for i in range(1, n) if steps[i - 1] > much and stays(i)]
+    first = 0
+    for c in cuts:
+        if c - first >= shortest:
+            return first, c
+        first = c
+    return first, n
 
 
 AUDIO_MIME = {".webm": "audio/webm; codecs=opus", ".m4a": "audio/mp4"}
@@ -394,7 +228,7 @@ def exif_hfov_deg(path: Path) -> float | None:
     """Horizontal field of view (degrees) of a photo as displayed (after its EXIF rotation), from the EXIF
     35 mm-equivalent focal length (diagonal convention, as phones and cameras define it). None without
     EXIF, for implausible values, or for photos cropped after shooting (the focal length then no longer
-    matches the frame). Same rule as workers/multiview_worker.exif_fov_x."""
+    matches the frame)."""
     import math
 
     from PIL import ImageOps

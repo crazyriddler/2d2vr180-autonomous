@@ -13,7 +13,7 @@ import pytest
 
 playwright = pytest.importorskip("playwright.sync_api")
 
-from conftest import FRAMES, FPS, _plane, make_video  # noqa: E402,F401
+from helpers import FRAMES, FPS, _plane, make_video  # noqa: E402,F401
 
 
 def _chrome() -> str | None:

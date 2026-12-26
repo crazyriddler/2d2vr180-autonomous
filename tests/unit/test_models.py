@@ -11,6 +11,7 @@ PAYLOAD = bytes(range(256)) * 4096  # 1 MiB
 
 class RangeHandler(http.server.BaseHTTPRequestHandler):
     fail_after = None  # bytes after which the connection is dropped (once)
+    broken = False     # every connection is dropped at once
 
     def log_message(self, *a):
         pass
@@ -28,6 +29,9 @@ class RangeHandler(http.server.BaseHTTPRequestHandler):
         body = data[start:]
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
+        if RangeHandler.broken:
+            self.connection.close()
+            return
         if RangeHandler.fail_after is not None:
             cut = RangeHandler.fail_after
             RangeHandler.fail_after = None
@@ -85,16 +89,31 @@ def test_pinned_hash_mismatch_discards(tmp_path, server):
     assert not (tmp_path / "m" / "model.bin").exists()
 
 
-def test_resume_after_interruption(tmp_path, server):
+def test_a_dropped_download_goes_on_by_itself(tmp_path, server, monkeypatch):
+    """12 GB files: a connection that breaks must not end the installation."""
+    monkeypatch.setattr(ModelManager, "PAUSE", 0.001)
     sha = hashlib.sha256(PAYLOAD).hexdigest()
     mm = ModelManager(tmp_path, [entry(server, sha=sha, size=len(PAYLOAD))])
     mm.accept_license("m")
     RangeHandler.fail_after = 300_000
-    with pytest.raises(ModelError):
-        mm.download("m")
+    mm.download("m")                                    # the rest is asked for with a Range request
+    assert mm.status("m")["hash_status"] == "pinned" and (tmp_path / "m" / "model.bin").read_bytes() == PAYLOAD
+
+
+def test_resume_after_interruption(tmp_path, server, monkeypatch):
+    """With no connection at all it gives up, keeps what it has, and the next installation goes on from there."""
+    monkeypatch.setattr(ModelManager, "PAUSE", 0.001)
+    sha = hashlib.sha256(PAYLOAD).hexdigest()
+    mm = ModelManager(tmp_path, [entry(server, sha=sha, size=len(PAYLOAD))])
+    mm.accept_license("m")
     part = tmp_path / "m" / "model.bin.part"
-    assert part.exists() and 0 < part.stat().st_size < len(PAYLOAD)
-    mm.download("m")  # resumes with a Range request
+    part.write_bytes(PAYLOAD[:300_000])
+    monkeypatch.setattr(RangeHandler, "broken", True)
+    with pytest.raises(ModelError, match="is kept"):
+        mm.download("m")
+    assert part.stat().st_size == 300_000 and not mm.is_installed("m")
+    monkeypatch.setattr(RangeHandler, "broken", False)
+    mm.download("m")
     assert mm.status("m")["hash_status"] == "pinned"
     assert (tmp_path / "m" / "model.bin").read_bytes() == PAYLOAD
     assert not part.exists()
@@ -121,9 +140,10 @@ def test_shipped_manifest_is_consistent():
     assert len(ids) == len(set(ids))
     for m in ms:
         assert m.license and m.license_url.startswith("https://")
-        assert m.redistributable is False or m.license.startswith(("Apache-2.0", "MIT"))
+        # licences that were read and allow copies to be passed on (the app itself never does: it downloads from the source)
+        assert m.redistributable is False or m.license.startswith(("Apache-2.0", "MIT", "SAM License", "Project Registration", "Several: 4DAnyone"))
         if "huggingface.co" in m.source and m.files:
             assert len(m.revision) == 40, f"{m.id} must pin a revision"
-            assert all(f.size_bytes for f in m.files) and all(m.revision in f.url for f in m.files)
+            assert all(f.size_bytes and f.sha256 for f in m.files) and all(m.revision in f.url for f in m.files)
         for f in m.files:
             assert f.url.startswith("https://")

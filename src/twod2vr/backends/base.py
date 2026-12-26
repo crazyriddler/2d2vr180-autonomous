@@ -28,14 +28,12 @@ CancelFn = Callable[[], bool]
 PREFIX = "@@2D2VR "
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
-# Capability tags (docs/PLAN.md phase 5)
-SCENE_STATIC = "scene_static"
+# Capability tags
 OBJECT_CENTRIC = "object_centric"
 HUMAN = "human"
 ANIMAL = "animal"
 DYNAMIC = "dynamic"
 SINGLE_VIEW = "single_view"
-MULTI_VIEW = "multi_view"
 NOVEL_VIEW_COMPLETION = "novel_view_completion"
 
 
@@ -69,7 +67,8 @@ class Availability:
     ok: bool
     reasons: list[str] = field(default_factory=list)
     missing_models: list[str] = field(default_factory=list)
-    missing_runtime: str | None = None
+    missing_runtimes: list[str] = field(default_factory=list)
+    better_with: list[str] = field(default_factory=list)       # not installed; the result is better with them
 
 
 @dataclass
@@ -78,9 +77,7 @@ class JobInput:
     kind: str                         # "photo" | "video"
     work_dir: Path
     frames: list[Path] = field(default_factory=list)   # images handed to the backend
-    video_kind: str | None = None     # unused since 2.0 (every video is made frame by frame)
     fps: float | None = None
-    analysis: dict | None = None
 
 
 @dataclass
@@ -111,19 +108,17 @@ class BackendContext:
     models: Any                  # ModelManager
     runtimes: Any                # RuntimeManager
     license_profile: str = "commercial"   # "commercial" | "personal_research"
-    allow_cpu: bool = False               # run cpu-capable backends without an NVIDIA GPU (slow)
 
 
 class Backend:
     id: str = "base"
     display_name: str = "Base"
-    inputs: tuple[str, ...] = ()              # "photo", "video:static_scene", ...
+    inputs: tuple[str, ...] = ()              # "photo", "video"
     capabilities: frozenset[str] = frozenset()
     runtime_id: str | None = None
     maturity: str = "experimental"            # production | experimental | research | unsupported
     upstream: list[str] = []                  # names in config/upstream-lock.json
     commercial_use: bool = False
-    cpu_capable: bool = False                 # worker can fall back to CPU inference
     description: str = ""
 
     # ---------------------------------------------------------------- contract
@@ -136,24 +131,23 @@ class Backend:
         if self.maturity == "unsupported":
             return Availability(False, [self.description or "not supported in this build"])
         if not self.commercial_use and ctx.license_profile == "commercial":
-            reasons.append("license: research/non-commercial only (switch license profile to "
-                           "'personal/research' to enable)")
-        missing_rt = None
+            reasons.append("licence: personal and research use only (the licence profile in Settings is 'commercial')")
+        missing_runtimes = []
         if self.runtime_id and not ctx.runtimes.is_installed(self.runtime_id):
-            missing_rt = self.runtime_id
+            missing_runtimes.append(self.runtime_id)
             reasons.append(f"runtime '{self.runtime_id}' not installed")
         missing = [m for m in self.model_ids(options) if m not in ctx.models.entries
                    or (not ctx.models.entries[m].extra.get("fetched_by_upstream")
                        and not ctx.models.is_installed(m))]
         if missing:
             reasons.append("models not installed: " + ", ".join(missing))
-        if hw is not None and not (self.cpu_capable and getattr(ctx, "allow_cpu", False)):
+        if hw is not None:
             need = self.min_vram_gb(options)
             gpu = hw.best_gpu
             if need and (gpu is None or gpu.total_mib < need * 1024):
                 reasons.append(f"needs an NVIDIA GPU with >= {need} GB VRAM"
                                + (f" (found {gpu.total_mib / 1024:.1f} GB)" if gpu else " (none found)"))
-        return Availability(not reasons, reasons, missing, missing_rt)
+        return Availability(not reasons, reasons, missing, missing_runtimes)
 
     def min_vram_gb(self, options: dict) -> float | None:
         return None
@@ -169,16 +163,19 @@ class Backend:
 
     def can_run(self, inp: JobInput, hw: HardwareReport | None, ctx: BackendContext,
                 options: dict | None = None) -> tuple[bool, list[str]]:
-        kind = inp.kind if inp.kind != "video" or not inp.video_kind else f"video:{inp.video_kind}"
         reasons = []
-        if kind not in self.inputs:
-            reasons.append(f"{self.id} does not handle {kind}")
+        if inp.kind not in self.inputs:
+            reasons.append(f"works with {' and '.join(k + 's' for k in self.inputs)} only")
         av = self.availability(ctx, hw, options)
         reasons += av.reasons
         return not reasons, reasons
 
     def estimate(self, inp: JobInput, hw: HardwareReport | None, options: dict) -> Estimate:
         return Estimate(None, self.min_vram_gb(options), None)
+
+    def clip(self, options: dict, fps: float, duration: float | None) -> tuple[float, float, int]:
+        """How a video is given to it: (frames per second, seconds, longest side of a frame in pixels)."""
+        raise NotImplementedError
 
     def run(self, inp: JobInput, ctx: BackendContext, options: dict, progress: ProgressFn,
             cancel: CancelFn) -> BackendResult:
@@ -187,7 +184,7 @@ class Backend:
     def export(self, result: BackendResult, destination: Path) -> list[Path]:
         destination.mkdir(parents=True, exist_ok=True)
         out = []
-        for p in (result.scene_ply, result.splat, result.obj):
+        for p in (result.scene_ply, result.splat, result.obj, *(result.extra.get("files") or {}).values()):
             if p and Path(p).exists():
                 tgt = destination / Path(p).name
                 if Path(p).resolve() != tgt.resolve():

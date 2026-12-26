@@ -11,10 +11,11 @@ A photo enters as a clip that stands still; its views are taken at one instant, 
 
 Request: {"output_dir", "rig", "body", "source", "front_dir", "checkpoint", "adapter", "prompt", "vae_path",
   "birefnet_path", "human_pointmap": null | file, "clip": 121 (pictures the network draws per view; 4k+1), "seed": 42, "allow_cpu": false}
-Result: {"outputs": {"views_dir": views/, "views": views.json, "relief_dir": relief/ | null}, "views", "frames", "usable",
-  "report"}
+Result: {"outputs": {"views_dir": views/, "views": views.json, "relief_dir": relief/ | null, "sheet": views.jpg}, "views", "frames",
+  "usable", "report"}
   views/VV/NNNN.jpg + .png   camera VV (rig.json, "targets"), frame NNNN: the person's own colours + outline
   views.json                 per camera: how well its outline covers the body, and the frames that cannot be trusted
+  views.jpg                  all the views side by side, to judge by eye; those that cannot be trusted have a red frame
   relief/VV and relief/front/NNNN.npy   distances (h,w) float32 in metres, true in shape and only roughly in size; 0 = unknown
 """
 
@@ -206,6 +207,27 @@ def judge(found, targets):
     return out, good >= max(4, 0.7 * len(out))
 
 
+def contact_sheet(path, folder, targets, views, frame, height=360):
+    """views.jpg: what the network drew at one instant, a row for each height of the cameras."""
+    import cv2
+    import numpy as np
+
+    rows = {}
+    for v, (record, view) in enumerate(zip(targets, views)):
+        rgb, _ = load_cutout(os.path.join(folder, f"{v:02d}", f"{frame:04d}"))
+        tile = cv2.resize(rgb, (round(rgb.shape[1] * height / rgb.shape[0]), height), interpolation=cv2.INTER_AREA)
+        if not view["good"] or frame in view["bad_frames"]:
+            tile = cv2.rectangle(tile.copy(), (0, 0), (tile.shape[1] - 1, height - 1), (230, 40, 40), 6)
+        rows.setdefault(round(record["pitch"]), []).append((record["yaw"], tile))
+    lines = []
+    for _, line in sorted(rows.items(), reverse=True):
+        tiles = [t for _, t in sorted(line, key=lambda x: x[0])]
+        lines += [tiles[i:i + 12] for i in range(0, len(tiles), 12)]
+    wide = max(sum(t.shape[1] for t in line) for line in lines)
+    strips = [np.concatenate(line, 1) for line in lines]
+    save_jpg(path, np.concatenate([np.pad(x, ((0, 0), (0, wide - x.shape[1]), (0, 0))) for x in strips]), 88)
+
+
 def relief_of(net, rgb, outline, lens, device, torch, side=1152):
     """The distances Sapiens2 sees in a cut-out picture, for a lens of ``lens`` pixels; 0 outside and at the edges, where
     they jump."""
@@ -303,13 +325,14 @@ def make(req, device, budget, torch):
         f"overlap {report['overlap']:.0%})" + (f"; the photo moved {moved:.1f} levels" if moved is not None else ""))
     with open(os.path.join(out, "views.json"), "w", encoding="utf-8") as f:
         json.dump({"frames": rig["frames"], "views": views, "usable": usable, "report": report}, f, default=plain)
+    contact_sheet(os.path.join(out, "views.jpg"), folder, rig["targets"], views, rig["frames"] // 2)
     relief = os.path.join(out, "relief")
     if usable and req.get("human_pointmap"):
         free(torch)
         report["reliefs"] = reliefs(req, rig, views, rest, relief, device, torch)
     os.remove(kept)
     emit("result", outputs={"views_dir": folder, "views": os.path.join(out, "views.json"),
-                            "relief_dir": relief if report.get("reliefs") else None}, views=len(views),
+                            "relief_dir": relief if report.get("reliefs") else None, "sheet": os.path.join(out, "views.jpg")}, views=len(views),
          frames=rig["frames"], usable=usable, report=report, vram_peak_mib=vram_peak_mib(torch))
 
 

@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__
+from . import __version__, plans
 
 
 def _ctx(profile: str = "personal_research"):
@@ -42,8 +42,8 @@ def cmd_backends(a) -> int:
     hw = probe()
     rows = []
     for b in all_backends():
-        av = b.availability(ctx, hw, {"mode": "auto"})
-        rows.append({**b.describe(), "available": av.ok, "reasons": av.reasons})
+        av = b.availability(ctx, hw)
+        rows.append({**b.describe(), "available": av.ok, "reasons": av.reasons, "better_with": av.better_with})
     if a.json:
         print(json.dumps(rows, indent=2))
     else:
@@ -52,6 +52,8 @@ def cmd_backends(a) -> int:
             print(f"{mark}{r['id']:<16} [{r['maturity']}] {r['name']}")
             for why in r["reasons"]:
                 print(f"      {why}")
+            if r["better_with"]:
+                print(f"      better with: {', '.join(r['better_with'])}")
     return 0
 
 
@@ -134,8 +136,8 @@ def cmd_runtimes(a) -> int:
 def cmd_run(a) -> int:
     from .jobs import Job, JobOptions, JobRunner
 
-    opts = JobOptions(mode=a.mode, backend=a.backend, license_profile=a.license_profile, output_dir=a.out,
-                      allow_cpu=a.allow_cpu, ipd_mm=a.ipd_mm,
+    opts = JobOptions(coverage=a.coverage, subject=a.subject, background=a.background, quality=a.quality,
+                      license_profile=a.license_profile, output_dir=a.out,
                       video_seconds=a.video_seconds, video_fps=a.video_fps, video_start_s=a.video_start)
     job = Job(Path(a.input), opts)
     runner = JobRunner(_ctx(a.license_profile))
@@ -153,7 +155,7 @@ def cmd_run(a) -> int:
         summary = {"status": rep["status"], "error": rep.get("error"), "backend": (rep.get("backend") or {}).get("id"),
                    "worker_env": (rep.get("backend") or {}).get("worker_env"), "validation": rep.get("validation"),
                    "coverage": rep.get("coverage"), "gaussians": out.get("gaussians"),
-                   "outputs": {k: out.get(k) for k in ("scene_ply", "splat", "obj", "splv")},
+                   "outputs": {k: out.get(k) for k in ("scene_ply", "splat", "splv")},
                    "video": {k: out.get(k) for k in ("frames", "fps", "splats_per_frame", "audio")},
                    "timings_s": rep.get("timings_s"), "warnings": rep.get("warnings"), "report": str(job.dir)}
         Path(a.summary_json).write_text(json.dumps(summary, indent=2, default=str))
@@ -232,20 +234,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     j = sub.add_parser("run", help="make a photo's 3D splat or a video's splat video")
     j.add_argument("input", help="a photo or a video")
-    j.add_argument("--mode", default="auto", choices=["auto", "quality", "fast"],
-                   help="photos: fast = MoGe-3 once, people, clean edges (~45 s); auto = + MoGe-3 Giant x3, Depth "
-                        "Pro, fine relief from normals, fit to the photo (~2 min); quality = + maximum detail and a "
-                        "finer fit (~5 min). Videos: splats per frame")
-    j.add_argument("--backend", help="force a backend (photo_locked, splat_video)")
+    for name, texts in plans.HELP.items():
+        j.add_argument(f"--{name}", default=plans.DEFAULTS[name], choices=list(texts),
+                       help=" ".join(f"{k}: {text}" for k, text in texts.items()).replace("%", "%%") + f" Default: {plans.DEFAULTS[name]}.")
+    j.add_argument("--quality", default=plans.DEFAULTS["quality"], choices=plans.QUALITIES,
+                   help="more views, more splats and more time from one to the next. Default: standard.")
     j.add_argument("--license-profile", default="personal_research", choices=["personal_research", "commercial"])
     j.add_argument("--out", help="also copy outputs to this directory")
-    j.add_argument("--allow-cpu", action="store_true", help="run cpu-capable backends without a GPU (slow)")
-    j.add_argument("--ipd-mm", type=float, default=63.0,
-                   help="the people's eyes are scaled to this distance in mm (adults 56-70; default 63). "
-                        "A smaller value makes the whole scene smaller")
-    j.add_argument("--video-seconds", type=float, default=0.0, help="video: seconds used (0 = all of it)")
+    j.add_argument("--video-seconds", type=float, default=0.0,
+                   help="video: seconds used (0 = as much as possible: all of it for front, 4 to 5 s for half and full)")
     j.add_argument("--video-fps", type=float, default=0.0,
-                   help="video: frames per second made in 3D (0 = the video's own, up to 24)")
+                   help="video, front only: frames per second (0 = the video's own, up to 30)")
     j.add_argument("--video-start", type=float, default=0.0, help="video: start this many seconds in")
     j.add_argument("--summary-json", help="write a compact result summary to this file")
     j.add_argument("-v", "--verbose", action="store_true")

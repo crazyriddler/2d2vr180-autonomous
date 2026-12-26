@@ -1,9 +1,9 @@
-"""SPLV: a splat video in one file (2D2VR 2.0). numpy + zlib only, shared by the video worker (writes frames)
+"""SPLV: a splat video in one file (since 2D2VR 2.0). numpy + zlib only, shared by the workers (they write the frames)
 and the app (assembles the file, reads it for the viewer). The browser player (assets/webxr/player.js)
 decodes the same layout.
 
-Every frame holds the same K splats in the same order (a fixed subset of SHARP's pixel-aligned grid), so a
-splat that does not move keeps its quantized values from one frame to the next. Frames are stored as
+Every frame holds the same K splats in the same order (the front engine's sit on fixed points of the picture, the person
+engine's are one set that moves), so a splat that does not move keeps its quantized values from one frame to the next. Frames are stored as
 differences to the previous frame (keyframes every ``keyframe_interval`` frames are stored whole), which
 compresses still parts of a video to almost nothing.
 

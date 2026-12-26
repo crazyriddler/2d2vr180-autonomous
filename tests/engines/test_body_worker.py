@@ -16,6 +16,7 @@ import body_worker  # noqa: E402
 import body_world as bw  # noqa: E402
 import human_geometry  # noqa: E402
 import matte  # noqa: E402
+import metric_depth  # noqa: E402
 import people  # noqa: E402
 import pictures  # noqa: E402
 from _protocol import BadInput  # noqa: E402
@@ -55,7 +56,7 @@ def world(monkeypatch):
     """Sets the stand-ins for a World; returns a function that makes one."""
     state = {}
 
-    def moge_pass(model, img, fov, level, flip, version, fp16, steps, device, torch):
+    def moge_pass(model, img, fov, level, flip, steps, device, torch):
         h, w = img.shape[:2]
         f = w / 2 / math.tan(math.radians(fov or FOV + 2) / 2)
         depth = np.full((h, w), 6.0)
@@ -88,8 +89,7 @@ def world(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "human_body", types.SimpleNamespace(Body=Body))
     monkeypatch.setattr(body_worker, "load_moge", lambda path, device: None)
-    monkeypatch.setitem(sys.modules, "moge_worker", types.SimpleNamespace(
-        moge_pass=moge_pass, fov_of=lambda K, w: float(np.degrees(2 * np.arctan(w / 2 / K[0, 0])))))
+    monkeypatch.setattr(metric_depth, "moge_pass", moge_pass)
     monkeypatch.setattr(human_geometry, "load", lambda *a: ("net", "arch"))
     monkeypatch.setattr(human_geometry, "people_mask", lambda net, img, torch, device: np.asarray(img)[..., 0] > 120)
     monkeypatch.setattr(matte, "Matte", Cut)
@@ -166,8 +166,18 @@ def test_pictures_without_a_person_are_refused(tmp_path, world):
     w, *_ = world()
     w.frames[0][...] = 0
     req, _ = request(tmp_path, w)
-    with pytest.raises(BadInput, match="No person"):
+    with pytest.raises(BadInput, match="No person") as e:
         body_worker.make(req, torch.device("cpu"), torch)
+    assert e.value.code == "no_person"                              # the app may go on with the engine for objects
+
+
+def test_something_without_the_shape_of_a_person_is_refused(tmp_path, world, monkeypatch):
+    w, *_ = world()
+    req, _ = request(tmp_path, w)
+    monkeypatch.setattr(body_worker, "_overlap", lambda *a: 0.2)
+    with pytest.raises(BadInput, match="shape of a person") as e:
+        body_worker.make(req, torch.device("cpu"), torch)
+    assert e.value.code == "no_person"
 
 
 def test_gaps_in_a_clip_are_filled():
@@ -183,9 +193,10 @@ def test_a_bad_input_is_told_as_it_is(tmp_path, monkeypatch, capsys):
     req.write_text("{}")
     monkeypatch.setattr(sys, "argv", ["w", str(req)])
 
-    def main(r):
-        raise BadInput("Choose another photo.")
-    with pytest.raises(SystemExit):
-        _protocol.run(main)
-    line = capsys.readouterr().out.strip()
-    assert json.loads(line[len(_protocol.PREFIX):]) == {"code": "bad_input", "message": "Choose another photo.", "event": "error"}
+    for more in ((), ("no_person",)):
+        def main(r):
+            raise BadInput("Choose another photo.", *more)
+        with pytest.raises(SystemExit):
+            _protocol.run(main)
+        line = capsys.readouterr().out.strip()
+        assert json.loads(line[len(_protocol.PREFIX):]) == {"code": more[0] if more else "bad_input", "message": "Choose another photo.", "event": "error"}

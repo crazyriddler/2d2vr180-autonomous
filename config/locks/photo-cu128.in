@@ -1,21 +1,22 @@
+# The engines of 2D2VR 3.0 that measure, understand and generate (front, person, object). PyTorch 2.8 with CUDA 12.8.
 torch==2.8.0
 torchvision==0.23.0
 numpy>=2,<2.3
 pillow
 scipy
 opencv-python-headless==4.12.0.88
-huggingface-hub<1.0
-click
-timm==1.0.20
-plyfile
-gsplat==1.5.3
+# MoGe-3 and its helpers; FlexGEMM's Triton kernels on Windows
 matplotlib
-imageio[ffmpeg]
-pillow-heif
-jaxtyping
 trimesh
-tqdm
+huggingface-hub<1.0
 requests
-transformers==4.46.3
-# MoGe-3: FlexGEMM's Triton kernels on Windows
+tqdm
+click
 triton-windows==3.4.0.post21
+# 4DAnyone, SAM 3D Body and DINOv3
+einops
+safetensors
+timm==1.0.20
+roma
+yacs
+omegaconf>=2.4

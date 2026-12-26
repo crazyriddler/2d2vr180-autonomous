@@ -120,7 +120,7 @@ def test_a_photo_becomes_splats_on_what_it_shows(engine):
     sp = splat_io.load(res["outputs"]["splats"])
     cam = sp["camera"]
     assert (cam["width"], cam["height"]) == (W, H) and cam["fx"] == pytest.approx(F_PX, rel=1e-3)
-    seen = {k: v[sp["provenance"] == splat_io.OBSERVED] for k, v in sp.items() if isinstance(v, np.ndarray)}
+    seen = {k: v[sp["provenance"] == splat_io.INFERRED] for k, v in sp.items() if isinstance(v, np.ndarray)}
     z, c = render(seen, F_PX, H, W)
     got = np.isfinite(z)
     assert got.mean() > 0.55                                                # 60,000 of 69,120 pixels asked for
@@ -130,13 +130,13 @@ def test_a_photo_becomes_splats_on_what_it_shows(engine):
     between = (seen["means"][:, 2] > 2.2) & (seen["means"][:, 2] < 3.6)
     assert between.mean() < 1e-3                                            # nothing floats between ball and wall
     # the hidden strip: the wall, behind the ball's outline
-    hid = {k: v[sp["provenance"] == splat_io.INFERRED] for k, v in sp.items() if isinstance(v, np.ndarray)}
+    hid = {k: v[sp["provenance"] == splat_io.UNKNOWN] for k, v in sp.items() if isinstance(v, np.ndarray)}
     assert 500 < len(hid["means"]) == res["report"]["hidden"]
     assert np.abs(hid["means"][:, 2] - 4).max() < 0.15 and hid["colors"][:, 0].max() < 0.4
     # from 10 cm to the side the gap beside the ball is closed by it
     side = {k: v.copy() for k, v in sp.items() if isinstance(v, np.ndarray)}
     side["means"][:, 0] -= 0.10
-    alone = {k: v[sp["provenance"] == splat_io.OBSERVED] for k, v in side.items()}
+    alone = {k: v[sp["provenance"] == splat_io.INFERRED] for k, v in side.items()}
     gap = lambda s: np.isnan(render(s, F_PX / 2, H // 2, W // 2)[0][50:60, 98:101])     # noqa: E731
     assert gap(alone).mean() > 0.9 and gap(side).sum() == 0
     assert Image.open(res["outputs"]["relief"]).size[0] > 600
@@ -215,6 +215,10 @@ def test_an_interrupted_video_goes_on_where_it_stopped(engine):
     assert keys == [True, False, False, False, True, False, False, False]
     for a, b in zip(got, want):
         assert np.abs(a["means"] - b["means"]).max() < 0.05
+    # with another grid the frames that are there are of no use: everything is made again
+    other, events = engine(mode="video", frames=frames, grid=H * W // 25, keyframe_interval=30)
+    assert not any("continuing" in e.get("message", "") for e in events) and other["count"] != again["count"]
+    assert len(read_frames(other, 8)[0][7]["means"]) == other["count"]
 
 
 def test_people_get_their_own_shape_and_the_world_their_size(monkeypatch):
@@ -305,8 +309,10 @@ def test_the_scene_without_its_subject(engine):
     ball = ((u - 160) / 50) ** 2 + ((v - 110) / 70) ** 2 < 1
     assert (sp["provenance"][ball] == splat_io.UNKNOWN).mean() > 0.99 and ball.mean() > 0.1
     far = ((u - 160) / 60) ** 2 + ((v - 110) / 80) ** 2 > 1
-    assert (sp["provenance"][far] == splat_io.OBSERVED).all()
-    assert res["over_original"] == pytest.approx(1, abs=0.01) and all(c["fov"] in (None, FOV) for c in engine.moge.calls)
+    assert (sp["provenance"][far] == splat_io.INFERRED).mean() > 0.999
+    was = np.load(res["outputs"]["original"])                               # the ball is still in the picture's own depth
+    assert was["frames"].tolist() == [0] and abs(np.nanmedian(was["depth"] / world(*was["depth"].shape[1:])[0]) - 1) < 0.01
+    assert all(c["fov"] in (None, FOV) for c in engine.moge.calls)
 
 
 def test_a_clip_without_its_subject_shows_what_is_behind(engine):
@@ -317,7 +323,11 @@ def test_a_clip_without_its_subject_shows_what_is_behind(engine):
         frames.append(str(engine.dir / f"f{i}.png"))
     clip = without_the_ball(engine.dir, 6, 12)
     res, events = engine(mode="video", frames=frames, grid=H * W, keyframe_interval=3, without=clip)
-    assert any("stands still" in e.get("message", "") for e in events) and res["over_original"] == pytest.approx(1, abs=0.02)
+    assert any("stands still" in e.get("message", "") for e in events)
+    was = np.load(res["outputs"]["original"])
+    assert was["frames"].tolist() == list(range(6))
+    for i, d in enumerate(was["depth"]):
+        assert abs(np.nanmedian(d / world(*d.shape, 12.0 * i)[0]) - 1) < 0.02
     prev, wall = None, world(H, W, 1e4)[1] / 255
     for i in range(6):
         folder = res["outputs"]["frames_dir"]

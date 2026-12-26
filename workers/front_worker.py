@@ -20,7 +20,8 @@ Request, both: {"mode": "photo" | "video", "output_dir", "moge_path", "infinispl
   video: {"frames": [...], "keyframe_interval": 30, "hidden_step": 3, "moge_level": 9}
 Result: photo {"outputs": {"splats": front.npz, "relief": relief.png}, "camera", "count", "report"};
         video {"outputs": {"frames_dir", "meta", "relief"}, "frames", "count", "camera", "quant", "scale", ...}
-  With "without" also "over_original": how far its scene is over how far MoGe-3 puts it in the original picture.
+  With "without" also outputs.original (original.npz: "frames", "depth" (n,h,w) in the metres of these splats, NaN unknown):
+  how far everything is in the picture as it was, the subject included, so that join_worker.py can put the subject back.
 """
 
 import json
@@ -269,19 +270,18 @@ def times_as_far(a, b, use):
 def scene_depth(req, img, device, torch, original=None):
     """MoGe-3 on the photo, its mirror image and at a coarser level: the median depth (metres, NaN = unknown), the
     field of view used, the model's own guess of it and how much the passes differ. ``original``: the photo before
-    something was taken out of it and where that was; a fifth value then says how much farther the scene came out."""
+    something was taken out of it and where that was; a fifth value is then its depth, in the size of the scene's."""
     import numpy as np
 
-    import moge_worker as mw
-    import precision as pr
+    import metric_depth as md
 
     exif, steps, n = req.get("fov_x"), int(req.get("refine_steps", 3)), max(1, int(req.get("passes", 3)))
     progress(0.02, "loading the depth model")
     moge = load_moge(req["moge_path"], device)
 
     def look(fov, level, flip):
-        d, _, _, K = mw.moge_pass(moge, img, fov, level, flip, "v3", True, steps, device, torch)
-        return d, mw.fov_of(K, img.shape[1])
+        d, _, _, K = md.moge_pass(moge, img, fov, level, flip, steps, device, torch)
+        return d, md.fov_of(K, img.shape[1])
 
     progress(0.12, "measuring the photo")
     first, guess = look(None, 9, False)
@@ -289,21 +289,21 @@ def scene_depth(req, img, device, torch, original=None):
     for k, (level, flip) in enumerate([(9, False), (9, True), (7, False)][:n]):
         progress(0.14 + 0.03 * k, f"measuring the photo ({k + 1} of {n})")
         depths.append(first if k == 0 and not exif else look(fov, level, flip)[0])
-    depth, spread = pr.combine_passes(depths)
+    depth, spread = md.combine_passes(depths)
     out = depth, fov, guess, round(float(np.nanmedian(spread)), 5) if n > 1 else None
     if original is None:
         return out
-    was = mw.moge_pass(moge, original[0], fov, 9, False, "v3", True, steps, device, torch)[0]
-    return *out, times_as_far(depth, was, ~original[1])
+    was = md.moge_pass(moge, original[0], fov, 9, False, steps, device, torch)[0]
+    return *out, was * times_as_far(depth, was, ~original[1])
 
 
 def measure_photo(req, img, device, torch, original=None):
     """The photo's depth in metres with the people's shape in it.
-    -> (depth (h,w), the scene's alone, the people's weight, the lens in pixels, report)."""
-    import precision as pr
+    -> (depth (h,w), the scene's alone, the people's weight, the lens in pixels, report, the original picture's depth)."""
+    import metric_depth as md
 
     w, exif, rep = img.shape[1], req.get("fov_x"), {}
-    scene, fov, guess, rep["spread"], *farther = scene_depth(req, img, device, torch, original)
+    scene, fov, guess, rep["spread"], *was = scene_depth(req, img, device, torch, original)
     guess = {"MoGe": guess}
     if device.type == "cuda":
         torch.cuda.empty_cache()
@@ -316,7 +316,7 @@ def measure_photo(req, img, device, torch, original=None):
         torch.cuda.empty_cache()
     if info["lens_px"]:
         guess["Sapiens2"] = math.degrees(2 * math.atan(w / 2 / info["lens_px"]))
-    used, src, note = pr.lens_choice(exif, guess) if original is None else (fov, "given", f"{fov:.1f}°, as given")
+    used, src, note = md.lens_choice(exif, guess) if original is None else (fov, "given", f"{fov:.1f}°, as given")
     if exif and used and src.startswith("models"):
         # both models say the photo was zoomed or cropped: depths scale with the lens, the picture stays the same
         k = math.tan(math.radians(fov) / 2) / math.tan(math.radians(used) / 2)
@@ -329,9 +329,7 @@ def measure_photo(req, img, device, torch, original=None):
         log(f"{info['count']} person(s) with their own shape; the world's size ×{scale:.3f} to match them")
     rep.update(people=info["count"], scale=round(scale, 4), scale_from="the people" if info["count"] else "MoGe-3",
                people_box=info["box"])
-    if farther:
-        rep["over_original"] = round(farther[0] * scale, 4)
-    return depth * scale, scene * scale, weight, f_px, rep
+    return depth * scale, scene * scale, weight, f_px, rep, was[0] * scale if was else None
 
 
 def photo(req, device, torch):
@@ -353,7 +351,7 @@ def photo(req, device, torch):
         full, filled = Without(req["without"], log).picture(0, full)
         original = before, resized(torch.from_numpy(filled)[None].float(), before.shape[:2], torch)[0].numpy() > 0.01
     img = fit_side(full, side)
-    depth, scene, weight, f_px, rep = measure_photo(req, img, device, torch, original)
+    depth, scene, weight, f_px, rep, was = measure_photo(req, img, device, torch, original)
     T = lambda a: torch.from_numpy(np.asarray(a, np.float32)).to(device)              # noqa: E731
     logs = lambda a: torch.log(torch.where(T(a) > 0, T(a), torch.full_like(T(a), fg.NAN)))      # noqa: E731
 
@@ -384,12 +382,12 @@ def photo(req, device, torch):
     op = fg.solid_in_front(op, fg.sample(a[None], yx)[:, 0])
     keep = op > 0.01
     seen = {"means": m[keep], "scales": scales[keep], "quats": quats[keep], "colors": col[keep], "opacity": op[keep]}
-    seen["provenance"] = torch.full((int(keep.sum()),), splat_io.OBSERVED, device=device)
+    seen["provenance"] = torch.full((int(keep.sum()),), splat_io.INFERRED, device=device)
     if filled is not None:
         there = fg.sample(torch.from_numpy(filled)[None].float().to(device), yx)[keep, 0] > 0.5
         seen["provenance"][there] = splat_io.UNKNOWN
     band = fg.patches(torch.log(isn.placed(torch.exp(ld), near)), rgb, a, s.f, s.f, max(1, round(gw / 1536)))
-    band["provenance"] = torch.full((len(band["means"]),), splat_io.INFERRED, device=device)
+    band["provenance"] = torch.full((len(band["means"]),), splat_io.UNKNOWN, device=device)
     splats = splat_io.join(seen, band)
     cam = {"width": W, "height": H, "fx": f_px * W / img.shape[1], "fy": f_px * W / img.shape[1], "cx": W / 2,
            "cy": H / 2}
@@ -398,9 +396,12 @@ def photo(req, device, torch):
     path = os.path.join(out, "front.npz")
     n = splat_io.save(path, splats, cam, rep)
     log(f"{n:,} splats: {rep['splats']:,} on what the photo shows, {rep['hidden']:,} right behind its silhouettes")
+    outputs = {"splats": path, "relief": os.path.join(out, "relief.png")}
+    if was is not None:
+        outputs["original"] = os.path.join(out, "original.npz")
+        np.savez(outputs["original"], frames=[0], depth=was[None].astype(np.float32))
     progress(1.0, "done")
-    emit("result", outputs={"splats": path, "relief": os.path.join(out, "relief.png")}, camera=cam, count=n,
-         report=rep, over_original=rep.get("over_original"), vram_peak_mib=vram_peak_mib(torch))
+    emit("result", outputs=outputs, camera=cam, count=n, report=rep, vram_peak_mib=vram_peak_mib(torch))
 
 
 # ------------------------------------------------------------------------------------------------------ a video
@@ -427,7 +428,9 @@ class FrameWriter:
             json.dump(dict(note, key=prev is None, bytes=len(data)), f)
 
     def add(self, i, splats, key, note):
-        arr = self.codec.quantize(*splats, self.quant)
+        self.put(i, self.codec.quantize(*splats, self.quant), key, note)
+
+    def put(self, i, arr, key, note):
         key = key or self.prev is None
         self.jobs.append(self.pool.submit(self._write, i, arr, None if key else self.prev, note))
         self.prev = arr
@@ -441,10 +444,11 @@ class FrameWriter:
         self.pool.shutdown()
 
 
-def first_missing(folder, n):
-    """The first frame still to be made; whatever comes after it is deleted (it was stored relative to it)."""
+def first_missing(folder, n, keep=True):
+    """The first frame still to be made; whatever comes after it is deleted (it was stored relative to it), or everything
+    when nothing of what is there can be kept."""
     done = lambda i: all(os.path.exists(os.path.join(folder, f"{i:06d}.bin{e}")) for e in ("", ".json"))  # noqa: E731
-    k = next((i for i in range(n) if not done(i)), n)
+    k = next((i for i in range(n) if not done(i)), n) if keep else 0
     for i in range(k, n):
         for e in ("", ".json", ".tmp"):
             p = os.path.join(folder, f"{i:06d}.bin{e}")
@@ -458,7 +462,7 @@ def video(req, device, torch):
 
     import front_geometry as fg
     import infinisplat_net as isn
-    import moge_worker as mw
+    import metric_depth as md
     import splv_codec as codec
 
     frames, out = req["frames"], req["output_dir"]
@@ -478,10 +482,10 @@ def video(req, device, torch):
 
     def measure(img, fov):
         """-> (depth with the people's shape, notes about them, their weight, field of view in degrees)."""
-        depth, _, _, K = mw.moge_pass(moge, img, fov, level, False, "v3", True, steps, device, torch)
-        f = img.shape[1] / 2 / math.tan(math.radians(fov or mw.fov_of(K, img.shape[1])) / 2)
+        depth, _, _, K = md.moge_pass(moge, img, fov, level, False, steps, device, torch)
+        f = img.shape[1] / 2 / math.tan(math.radians(fov or md.fov_of(K, img.shape[1])) / 2)
         depth, info, weight = ppl.shape(img, depth, f)
-        return depth, info, weight, fov or mw.fov_of(K, img.shape[1])
+        return depth, info, weight, fov or md.fov_of(K, img.shape[1])
 
     H, W = read_picture(frames[0]).shape[:2]
     size = grid_size(H, W, int(req.get("grid", 450_000)))
@@ -495,24 +499,29 @@ def video(req, device, torch):
     def frame(i):
         full = read_picture(frames[i])
         return without.picture(i, full)[0] if without else full
+    outputs = {"frames_dir": fdir, "meta": meta_path}
+    if without:
+        outputs["original"] = os.path.join(out, "original.npz")
     if meta.get("grid") != list(size):                   # one lens, one scale and one nearest point for the clip
+        first_missing(fdir, len(frames), keep=False)     # frames of another grid have other splats
         pick = sorted({int(round(v)) for v in np.linspace(0, len(frames) - 1, min(8, len(frames)))})
         progress(0.01, f"measuring the lens and the size of the world on {len(pick)} frames")
         small = [fit_side(frame(i), side) for i in pick]
-        fov = float(req.get("fov_x") or np.median([mw.fov_of(mw.moge_pass(
-            moge, im, None, level, False, "v3", True, steps, device, torch)[3], im.shape[1]) for im in small]))
+        fov = float(req.get("fov_x") or np.median([md.fov_of(md.moge_pass(moge, im, None, level, False, steps, device, torch)[3],
+                                                                   im.shape[1]) for im in small]))
         seen = [measure(im, fov) for im in small]
         scale = world_scale([s[1]["scale"] for s in seen])
         near = min(float(np.nanquantile(s[0], 0.0005)) if np.isfinite(s[0]).any() else 1e9 for s in seen) * scale * 0.85
         sky = max(fg.backdrop_depth(logs(s[0] * scale)) for s in seen)
         ppl.box = None
-        farther = 1.0
         if without:
-            parts = [(s[0], measure(im, fov)[0], ~without.hidden(i, *im.shape[:2])) for i, s, im in
-                     ((i, s, fit_side(read_picture(frames[i]), side)) for i, s in zip(pick, seen))]
-            farther = float(np.median([times_as_far(*p) for p in parts]))
+            whole = [fit_side(read_picture(frames[i]), side) for i in pick]
+            was = [measure(im, fov)[0] for im in whole]
+            farther = np.median([times_as_far(s[0], d, ~without.hidden(i, *d.shape)) for i, s, d in zip(pick, seen, was)])
+            np.savez(outputs["original"], frames=pick, depth=np.stack(was).astype(np.float32) * float(farther * scale))
+            ppl.box = None
         f_full = W / 2 / math.tan(math.radians(fov) / 2)
-        meta = {"grid": list(size), "over_original": farther * scale, "fov_x": fov, "scale": scale, "near": near, "sky": sky,
+        meta = {"grid": list(size), "fov_x": fov, "scale": scale, "near": near, "sky": sky,
                 "scale_from": "the people" if any(s[1]["count"] for s in seen) else "MoGe-3",
                 "camera": {"width": W, "height": H, "fx": f_full, "fy": f_full, "cx": W / 2, "cy": H / 2},
                 "quant": codec.default_quant(fov, math.degrees(2 * math.atan(H / 2 / f_full)))}
@@ -583,9 +592,9 @@ def video(req, device, torch):
                      f"{(time.time() - t0) / (i - start + 1):.1f} s per frame · {left / 60:.0f} min left")
     finally:
         writer.close()
-    emit("result", outputs={"frames_dir": fdir, "meta": meta_path, "relief": sheet if os.path.exists(sheet) else None},
+    emit("result", outputs=dict(outputs, relief=sheet if os.path.exists(sheet) else None),
          frames=len(frames), count=count, camera=meta["camera"], quant=meta["quant"], scale=scale,
-         scale_from=meta["scale_from"], fov_x=fov, grid=list(size), over_original=meta.get("over_original"), vram_peak_mib=vram_peak_mib(torch))
+         scale_from=meta["scale_from"], fov_x=fov, grid=list(size), vram_peak_mib=vram_peak_mib(torch))
 
 
 def _raw(net, s, yx, torch):

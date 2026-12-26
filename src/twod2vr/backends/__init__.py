@@ -1,14 +1,15 @@
-"""Backend registry: Real 3D for photos, splat videos for videos (2D2VR 2.0)."""
+"""The engines of 2D2VR 3.0: front (anything), person (180° and 360°), object (360°, photos)."""
 
 from __future__ import annotations
 
 from .base import Backend
-from .locked import LockedPhotoBackend
-from .video_splat import SplatVideoBackend
+from .front import FrontBackend
+from .object import ObjectBackend
+from .person import PersonBackend
 
 
 def all_backends() -> list[Backend]:
-    return [LockedPhotoBackend(), SplatVideoBackend()]
+    return [FrontBackend(), PersonBackend(), ObjectBackend()]
 
 
 def get_backend(backend_id: str) -> Backend:

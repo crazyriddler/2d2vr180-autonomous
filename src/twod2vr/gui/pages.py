@@ -6,42 +6,28 @@ import json
 import shutil
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QDoubleSpinBox, QFileDialog,
                                QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QProgressBar,
                                QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
                                QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget)
 
-from .. import APP_NAME, __version__
+from .. import APP_NAME, __version__, plans
 from ..media import IMAGE_EXTS, VIDEO_EXTS
 
-MODE_HELP = {
-    "auto": "balanced (recommended)",
-    "quality": "most detail up close, slowest",
-    "fast": "quickest",
-}
-# what each mode does (backends/locked.PHOTO_PLANS, backends/video_splat.PLANS), shown under the choice
-MODE_DETAIL = {
-    "fast": "<b>Photos</b> (~45 s): MoGe-3 depth once, people's own 3D shape, clean depth edges. "
-            "<b>Videos</b> (~2 s a frame): ~330 000 splats per frame, the depth at 768 px; people's shape and clean "
-            "edges as in every mode.",
-    "auto": "<b>Photos</b> (~2 min): + MoGe-3 Giant three times joined to Apple Depth Pro (truer shape), fine relief "
-            "from surface normals (faces, folds of clothes), and the splat fitted to the photo (sharper texture). "
-            "<b>Videos</b> (~3 s a frame): ~470 000 splats per frame, the depth at 1024 px: sharper.",
-    "quality": "<b>Photos</b> (~5 min): + maximum detail - the photo worked at 3072-4608 px, the depth and SHARP "
-               "on parts of it: 2.5-6x the splats, the most small geometry up close (heavier in VR) - and a longer, "
-               "finer fit. <b>Videos</b> (~5 s a frame): ~740 000 splats per frame, the depth at 1536 px, and fine relief "
-               "from surface normals.",
-}
-PROVENANCE_HELP = ("<b>Observed</b>: reconstructed from several views. <b>Inferred</b>: seen in the input but its "
-                   "depth is predicted by a network. <b>Generative</b>: invented by AI where the input shows nothing "
-                   "(not used by Real 3D). <b>Unknown</b>: the backend could not say.")
-VIDEO_LENGTHS = (("The whole video", 0.0), ("5 seconds", 5.0), ("10 seconds", 10.0), ("20 seconds", 20.0),
+PROVENANCE_HELP = ("<b>Inferred</b>: the picture shows it; its depth is predicted by a network. <b>Generative</b>: not in the "
+                   "picture, imagined by an AI. <b>Unknown</b>: not in the picture either, only a continuation of what is around "
+                   "it (or a file that does not say). <b>Observed</b>: measured from several places.")
+VIDEO_LENGTHS = (("As much as possible", 0.0), ("2 seconds", 2.0), ("5 seconds", 5.0), ("10 seconds", 10.0), ("20 seconds", 20.0),
                  ("30 seconds", 30.0), ("1 minute", 60.0), ("2 minutes", 120.0), ("5 minutes", 300.0))
-VIDEO_RATES = (("The video's own, up to 24 (recommended)", 0.0), ("12 per second", 12.0), ("15 per second", 15.0),
+VIDEO_RATES = (("The video's own, up to 30 (recommended)", 0.0), ("12 per second", 12.0), ("15 per second", 15.0),
                ("24 per second", 24.0), ("30 per second", 30.0))
+# the pictures of a result, in the order in which the first one that exists is shown
+PICTURES = (("views_sheet", "views_sheet.png", "The result, from a few places"), ("around", "around.jpg", "The result, from all around"),
+            ("views", "views.jpg", "What the AI drew"), ("body", "body.jpg", "The body that was found"),
+            ("relief", "relief.png", "The measured relief"))
 
 
 def h1(text: str) -> QLabel:
@@ -156,11 +142,14 @@ class DropZone(QLabel):
 
 class CreatePage(QWidget):
     openComponents = Signal()
+    installWanted = Signal(list)                # component ids
+    _stillReady = Signal(int, bytes)
 
     def __init__(self, win):
         super().__init__()
         self.win = win
         self.files: list[str] = []
+        self.clip = None                        # what is known of the first video chosen (media.VideoInfo)
         v = QVBoxLayout(self)
         v.addWidget(h1("Create 3D splats and splat videos"))
         self.banner = note("")
@@ -169,7 +158,7 @@ class CreatePage(QWidget):
         brow = QHBoxLayout()
         brow.addWidget(self.banner, 1)
         self.banner_btn = QPushButton("Open Components")
-        self.banner_btn.clicked.connect(self.openComponents.emit)
+        self.banner_btn.clicked.connect(self._banner_action)
         self.banner_btn.hide()
         brow.addWidget(self.banner_btn)
         v.addLayout(brow)
@@ -178,67 +167,76 @@ class CreatePage(QWidget):
         left = QVBoxLayout()
         self.drop = DropZone()
         self.drop.filesDropped.connect(self.add_files)
-        left.addWidget(self.drop)
+        left.addWidget(self.drop, 1)
         self.selected = QLabel("No input selected.")
         self.selected.setWordWrap(True)
         left.addWidget(self.selected)
-        left.addWidget(note("<b>Real 3D</b>: Apple SHARP's 3D of each photo, aligned to its measured depth "
-                            "(MoGe-3) at the real lens, people with their real 3D shape (Sapiens2) and the "
-                            "real-world size set from their eyes. A <b>video</b> becomes a <b>splat video</b>: every "
-                            "frame made the same way, with the sound, to play in the 3D viewer and in VR."))
+        self.what = note("")                    # what will be done, in words
+        left.addWidget(self.what)
         top.addLayout(left, 3)
 
+        s = win.settings
         opts = QVBoxLayout()
-        box = QGroupBox("Real 3D")
-        f = QFormLayout(box)
-        self.quality = QComboBox()
-        for m in ("auto", "quality", "fast"):
-            self.quality.addItem(f"{m.capitalize()} — {MODE_HELP[m]}", m)
-        self.quality.setCurrentIndex(max(self.quality.findData(win.settings.mode), 0))
+        box = QGroupBox("What do you want to see?")
+        bv = QVBoxLayout(box)
+        row = QHBoxLayout()
+        self.coverage = QButtonGroup(self)
+        self.coverage.setExclusive(True)
+        for i, c in enumerate(plans.COVERAGES):
+            btn = QPushButton(plans.NAMES[c])
+            btn.setCheckable(True)
+            btn.setObjectName("choice")
+            btn.setMinimumHeight(40)
+            btn.setToolTip(plans.HELP["coverage"][c])
+            btn.setChecked(c == s.coverage)
+            self.coverage.addButton(btn, i)
+            row.addWidget(btn, 1)
+        bv.addLayout(row)
+        self.coverage_note = note("")
+        bv.addWidget(self.coverage_note)
+        f = QFormLayout()
+        self.subject = self._combo(plans.SUBJECTS, s.subject)
+        f.addRow("Of whom", self.subject)
+        self.background = self._combo(plans.BACKGROUNDS, s.background)
+        f.addRow("Around them", self.background)
+        self.quality = self._combo(plans.QUALITIES, s.quality)
         f.addRow("Quality", self.quality)
-        self.mode_note = note(MODE_DETAIL.get(win.settings.mode, MODE_DETAIL["auto"]))
-        f.addRow("", self.mode_note)
-        self.ipd = QDoubleSpinBox()
-        self.ipd.setRange(45.0, 80.0)
-        self.ipd.setDecimals(1)
-        self.ipd.setSingleStep(1.0)
-        self.ipd.setSuffix(" mm")
-        self.ipd.setValue(float(win.settings.ipd_mm))
-        self.ipd.setToolTip("The real-world size of the scene is set from the eyes of the people in it: they are "
-                            "scaled to be this far apart (adults 56-70 mm, average 63). If people look too big in VR, "
-                            "lower it; too small, raise it. In VR you can also resize with the A/B buttons.")
-        f.addRow("Eye distance (IPD)", self.ipd)
+        bv.addLayout(f)
         opts.addWidget(box)
 
-        vbox = QGroupBox("Videos → splat video")
-        vf = QFormLayout(vbox)
+        self.videos = QGroupBox("Videos")
+        vf = QFormLayout(self.videos)
         self.video_start = QDoubleSpinBox()
         self.video_start.setRange(0.0, 36000.0)
         self.video_start.setDecimals(1)
         self.video_start.setSuffix(" s")
-        self.video_start.setValue(float(win.settings.video_start_s))
+        self.video_start.setToolTip("The picture on the left shows this moment of the video.")
         vf.addRow("Start at", self.video_start)
         self.video_len = QComboBox()
         for label, val in VIDEO_LENGTHS:
             self.video_len.addItem(label, val)
-        self.video_len.setCurrentIndex(max(self.video_len.findData(win.settings.video_seconds), 0))
+        self.video_len.setCurrentIndex(max(self.video_len.findData(s.video_seconds), 0))
         vf.addRow("Length", self.video_len)
         self.video_fps = QComboBox()
         for label, val in VIDEO_RATES:
             self.video_fps.addItem(label, val)
-        self.video_fps.setCurrentIndex(max(self.video_fps.findData(win.settings.video_fps), 0))
-        self.video_fps.setToolTip("Frames per second made in 3D: more is smoother motion, but slower and a larger "
-                                  "file.")
+        self.video_fps.setCurrentIndex(max(self.video_fps.findData(s.video_fps), 0))
+        self.video_fps.setToolTip("Frames made in 3D for every second: more is smoother motion, but slower and a larger file.")
         vf.addRow("Frames per second", self.video_fps)
-        vf.addRow(note("Slow but steady: about 3-5 s per frame on an RTX 4080 (a minute of video at 24 fps takes "
-                       "1.5-2 hours) and 2-5 GB of disk per minute. Memory stays the same however long the video "
-                       "is; if the GPU runs out of memory, the job continues from the last finished frame."))
-        opts.addWidget(vbox)
+        self.video_note = note("")
+        vf.addRow(self.video_note)
+        opts.addWidget(self.videos)
         opts.addStretch(1)
-        for w in (self.quality, self.video_len, self.video_fps):
+        self.coverage.idToggled.connect(lambda _i, on: on and self._save_opts())
+        for w in (self.subject, self.background, self.quality, self.video_len, self.video_fps):
             w.currentIndexChanged.connect(self._save_opts)
-        for w in (self.ipd, self.video_start):
-            w.valueChanged.connect(self._save_opts)
+        self._still_timer = QTimer(self)
+        self._still_timer.setSingleShot(True)
+        self._still_timer.setInterval(300)
+        self._still_timer.timeout.connect(self._ask_still)
+        self._still_asked = 0
+        self._stillReady.connect(self._show_still)
+        self.video_start.valueChanged.connect(self._start_moved)
         top.addLayout(opts, 2)
         v.addLayout(top)
 
@@ -273,42 +271,118 @@ class CreatePage(QWidget):
         split.setSizes([160, 160])
         v.addWidget(split, 1)
         self.bars: dict[str, QProgressBar] = {}
-        self.refresh_backends()
+        self._to_install: list[str] = []
+        self._describe()
+        self.update_banner()
+
+    @staticmethod
+    def _combo(values, current) -> QComboBox:
+        c = QComboBox()
+        for x in values:
+            c.addItem(plans.NAMES[x], x)
+        c.setCurrentIndex(max(c.findData(current), 0))
+        return c
 
     # -------------------------------------------------------------- state
+    def choices(self) -> dict:
+        return {"coverage": plans.COVERAGES[max(self.coverage.checkedId(), 0)], "subject": self.subject.currentData(),
+                "background": self.background.currentData(), "quality": self.quality.currentData()}
+
+    def kinds(self) -> tuple:
+        """The kinds of file chosen; both when nothing is chosen yet."""
+        found = {"photo" if Path(p).suffix.lower() in IMAGE_EXTS else "video" for p in self.files}
+        return tuple(k for k in ("photo", "video") if k in found) or ("photo", "video")
+
+    def frames(self) -> int | None:
+        """How many frames of the chosen video would be used, if that is known."""
+        if self.clip is None or self.kinds() == ("photo",):
+            return None
+        s = self.win.settings
+        o = {"video_fps": s.video_fps, "video_seconds": s.video_seconds}
+        clip = plans.front_clip if self.choices()["coverage"] == "front" else plans.person_clip
+        fps, secs = clip(o, self.clip.fps, self.clip.duration_s)
+        if self.clip.duration_s:
+            secs = min(secs, max(self.clip.duration_s - s.video_start_s, 1 / fps))
+        return max(1, round(secs * fps))
+
     def refresh_backends(self):
         self.update_banner()
 
     def update_banner(self):
+        """What is missing for the chosen options: a warning if they cannot run, a hint if they could be better."""
         from ..backends import get_backend
+        from ..components import for_targets, size_gb, to_install
 
-        msgs = []
-        hw = self.win.hw
+        c, ctx, hw = self.choices(), self.win.ctx, self.win.hw
+        msgs, stop, better = [], [], []
         if hw is not None and not hw.gpus:
-            msgs.append("No NVIDIA GPU detected." + (" CPU mode is on (slow)." if self.win.settings.allow_cpu else
-                                                     " Enable CPU mode in Settings to run slowly, or view existing "
-                                                     "3D files in the Viewer."))
-        av = get_backend("photo_locked").availability(self.win.ctx, None, {"mode": self.mode()})
-        if not av.ok:
-            msgs.append("Real 3D needs its engine and models — press 'Install recommended' on the Components page. "
-                        "(" + "; ".join(av.reasons) + ")")
+            msgs.append("No NVIDIA graphics card was found. You can still open 3D files in the viewer.")
+        reasons = []
+        for kind in (k for k in self.kinds() if plans.possible(k, c)):
+            for i, engine in enumerate(plans.engines(kind, c["coverage"], c["subject"])):
+                av = get_backend(engine).availability(ctx, hw if hw is not None and hw.gpus else None, c)
+                missing = av.missing_models + av.missing_runtimes
+                (stop if i == 0 else better).extend(missing)
+                better += av.better_with
+                if i == 0:
+                    reasons += [r for r in av.reasons if "not installed" not in r and r not in reasons]
+        stop = [x.id for x in for_targets(stop)]
+        todo = to_install(ctx, stop or [x.id for x in for_targets(better)])
+        self._to_install = [x.id for x in todo]
+        if self.win.installer.busy():
+            msgs.append("Installing components: see the Components page.")
+        elif todo:
+            names, gb = ", ".join(x.name.split(" — ")[0] for x in todo), size_gb(ctx, todo)
+            msgs.append(f"<b>{plans.NAMES[c['coverage']]}</b> needs: {names} ({gb:.1f} GB to download)." if stop else
+                        f"It works as it is, and better with: {names} ({gb:.1f} GB to download).")
+        msgs += [r[0].upper() + r[1:] + "." for r in reasons]
+        self.ready = not stop and not reasons and (hw is None or bool(hw.gpus))
         self.banner.setText(" ".join(msgs))
         self.banner.setVisible(bool(msgs))
-        self.banner_btn.setVisible(bool(msgs))
+        self.banner_btn.setText("Open Components" if self.win.installer.busy() or not todo else "Install")
+        self.banner_btn.setVisible(bool(todo) or self.win.installer.busy())
 
-    def mode(self) -> str:
-        return self.quality.currentData() or "auto"
+    def _banner_action(self):
+        if self._to_install and not self.win.installer.busy():
+            self.installWanted.emit(self._to_install)
+        else:
+            self.openComponents.emit()
 
     def _save_opts(self, *a):
         s = self.win.settings
-        s.mode = self.mode()
-        self.mode_note.setText(MODE_DETAIL.get(s.mode, MODE_DETAIL["auto"]))
-        s.ipd_mm = float(self.ipd.value())
+        for k, v in self.choices().items():
+            setattr(s, k, v)
         s.video_start_s = float(self.video_start.value())
         s.video_seconds = float(self.video_len.currentData())
         s.video_fps = float(self.video_fps.currentData())
         s.save()
+        self._describe()
+        self.update_banner()
 
+    def _describe(self):
+        """The texts that explain the current choice, with its times."""
+        c, kinds, frames = self.choices(), self.kinds(), self.frames()
+        front = c["coverage"] == "front"
+        self.coverage_note.setText(plans.HELP["coverage"][c["coverage"]])
+        for w in (self.subject, self.background):
+            w.setEnabled(not front)
+        for name, combo in (("subject", self.subject), ("background", self.background)):
+            for i, x in enumerate(plans.CHOICES[name]):
+                combo.setItemData(i, plans.HELP[name][x], Qt.ToolTipRole)
+            combo.setToolTip(plans.HELP[name][c[name]] if not front else "For 180° and 360°.")
+        for i, q in enumerate(plans.QUALITIES):
+            self.quality.setItemText(i, f"{plans.NAMES[q]} — {plans.times({**c, 'quality': q}, kinds, frames) or 'photos only'}")
+        text = "".join(f"<p><b>{name}</b>: {line}</p>" for name, line in plans.lines(c, kinds, frames))
+        if not front:
+            text += "".join(f"<p>{plans.HELP[k][c[k]]}</p>" for k in ("subject", "background"))
+        self.what.setText(text)
+        self.videos.setEnabled("video" in kinds)
+        self.video_fps.setEnabled(front)
+        self.video_note.setText("Memory use stays the same however long the video is. If it is interrupted by a lack of memory, it goes on "
+                                "from the last finished frame with lighter settings." if front else
+                                "180° and 360° use the video's own rate and at most its next 4 to 5 seconds: choose where they start.")
+
+    # -------------------------------------------------------------- files
     def add_files(self, paths: list[str]):
         ok, bad = [], []
         for p in paths:
@@ -320,30 +394,82 @@ class CreatePage(QWidget):
         if bad:
             QMessageBox.warning(self, APP_NAME, "Unsupported file type:\n" + "\n".join(Path(b).name for b in bad))
         if ok:
-            self.files = ok
+            self.files, self.clip = ok, None
             names = ", ".join(Path(p).name for p in ok[:4]) + (f" and {len(ok) - 4} more" if len(ok) > 4 else "")
             hint = " — each one becomes its own result" if len(ok) > 1 else ""
+            first = next((p for p in ok if Path(p).suffix.lower() in VIDEO_EXTS), None)
+            if first:
+                from ..media import MediaError, probe_video
+
+                try:
+                    self.clip = probe_video(Path(first))
+                    if len(ok) == 1:
+                        hint = f" — {self.clip.width}×{self.clip.height}, {self.clip.fps:g} per second" + (
+                            f", {self.clip.duration_s:.1f} s" if self.clip.duration_s else "")
+                except MediaError as e:
+                    hint = f" — cannot be read: {e}"
             self.selected.setText(f"Selected: {names}{hint}")
-            first = ok[0]
-            if Path(first).suffix.lower() in IMAGE_EXTS:
-                pm = QPixmap(first)
-                if not pm.isNull():
-                    self.drop.setPixmap(pm.scaled(420, 170, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            self.video_start.setMaximum(max((self.clip.duration_s or 36000.0) - 0.1, 0.0) if self.clip else 36000.0)
+            self.video_start.setValue(0.0)
+            self.drop.setText(f"<b>{Path(ok[0]).name}</b>")
+            if Path(ok[0]).suffix.lower() in IMAGE_EXTS:
+                self._show(QPixmap(ok[0]))
             else:
-                self.drop.setText(f"<b>{Path(first).name}</b><br>video")
+                self._ask_still()
+            self._save_opts()
+
+    def _show(self, pm: QPixmap):
+        if not pm.isNull():
+            self.drop.setPixmap(pm.scaled(max(self.drop.width() - 40, 300), max(self.drop.height() - 20, 150), Qt.KeepAspectRatio,
+                                          Qt.SmoothTransformation))
+
+    def _start_moved(self, *a):
+        self._save_opts()
+        self._still_timer.start()
+
+    def _ask_still(self):
+        """The video at the moment where it will start, read in the background."""
+        import threading
+
+        from ..media import still
+
+        path = next((p for p in self.files if Path(p).suffix.lower() in VIDEO_EXTS), None)
+        if path is None or Path(self.files[0]).suffix.lower() in IMAGE_EXTS:
+            return
+        self._still_asked += 1
+        n, at = self._still_asked, float(self.video_start.value())
+        threading.Thread(target=lambda: self._stillReady.emit(n, still(Path(path), at) or b""), daemon=True).start()
+
+    def _show_still(self, n: int, data: bytes):
+        if n == self._still_asked and data and self.files:
+            pm = QPixmap()
+            if pm.loadFromData(data):
+                self._show(pm)
 
     def generate(self):
         if not self.files:
             QMessageBox.information(self, APP_NAME, "Drop or choose a photo or video first.")
+            return
+        self.update_banner()
+        if not self.ready:
+            if QMessageBox.question(self, APP_NAME, self.banner.text() + "<br><br>It cannot be made without that. Install it now?"
+                                    if self._to_install else self.banner.text() + "<br><br>Try anyway?") != QMessageBox.Yes:
+                return
+            if self._to_install:
+                self._banner_action()
+                return
+        if not all(plans.possible(k, self.choices()) for k in self.kinds()):
+            QMessageBox.information(self, APP_NAME, plans.ONLY_PEOPLE)
             return
         from copy import deepcopy
 
         opts_base = self.win.settings.job_options()
         for p in self.files:
             self.win.queue.add(Path(p), deepcopy(opts_base))
-        self.files = []
+        self.files, self.clip = [], None
         self.selected.setText("Added to the queue.")
         self.drop.reset()
+        self._describe()
 
     def cancel_selected(self):
         r = self.table.currentRow()
@@ -418,7 +544,8 @@ class ResultsPage(QWidget):
             self.btn[key] = b
         rv.addLayout(grid)
         self.details = QTextBrowser()
-        self.details.setOpenExternalLinks(True)
+        self.details.setOpenLinks(False)
+        self.details.anchorClicked.connect(self._link)
         rv.addWidget(self.details, 2)
         rv.addWidget(note("<b>View in VR</b> plays the splat or splat video in a PC-connected headset (Quest Link / "
                           "Air Link / Virtual Desktop / SteamVR). A/X and B/Y resize it if people do not look "
@@ -445,9 +572,7 @@ class ResultsPage(QWidget):
                 continue
             self.reports[str(d)] = self.relocate(d, rep)
             name = Path((rep.get("input") or {}).get("path", d.name)).name
-            status = rep.get("status", "?")
-            backend = (rep.get("backend") or {}).get("name") or "—"
-            it = QListWidgetItem(f"{name}\n{d.name[:15]} · {status} · {backend}")
+            it = QListWidgetItem(f"{name}\n{self._what(rep)}\n{self._when(d)}")
             it.setData(Qt.UserRole, str(d))
             thumb = self._thumb(d, rep)
             if thumb:
@@ -460,12 +585,40 @@ class ResultsPage(QWidget):
         if not self.list.count():
             self.preview.setText("No results yet — generate something on the Create page.")
 
+    @staticmethod
+    def _what(rep: dict) -> str:
+        """"360°, Standard" for a finished result; else what became of it."""
+        ex, status = (rep.get("backend") or {}).get("extra") or {}, rep.get("status", "?")
+        if status != "succeeded":
+            return status.capitalize()
+        c = plans.clean(ex)
+        return f"{plans.NAMES[c['coverage']]}, {plans.NAMES[c['quality']]}" if ex.get("engine") else "Made with an earlier version"
+
+    @staticmethod
+    def _when(d: Path) -> str:
+        """"2026-12-26 18:05", from the name of the job's folder."""
+        n = d.name
+        return f"{n[:4]}-{n[4:6]}-{n[6:8]} {n[9:11]}:{n[11:13]}" if n[:8].isdigit() and n[9:13].isdigit() else n
+
     def _thumb(self, d: Path, rep: dict) -> str | None:
-        for name in ("views_sheet.png", "thumb.jpg"):
-            if (d / "export" / name).exists():
-                return str(d / "export" / name)
-        frames = sorted((d / "frames").glob("frame_*.*"))
-        return str(frames[0]) if frames else None
+        return next((str(d / "export" / name) for _, name, _ in PICTURES if (d / "export" / name).exists()), None)
+
+    def _show(self, path: str | None):
+        pm = QPixmap(path) if path else QPixmap()
+        if pm.isNull():
+            self.preview.setText("(no preview)")
+        else:
+            self.preview.setPixmap(pm.scaled(self.preview.width() or 700, self.preview.height() or 300, Qt.KeepAspectRatio,
+                                             Qt.SmoothTransformation))
+
+    def _link(self, url: QUrl):
+        """A picture of the result, or a page on the internet."""
+        d, _ = self._current()
+        name = next((name for key, name, _ in PICTURES if url.toString() == f"show:{key}"), None)
+        if name and d:
+            self._show(str(d / "export" / name))
+        elif not name:
+            QDesktopServices.openUrl(url)
 
     def _current(self) -> tuple[Path | None, dict]:
         it = self.list.currentItem()
@@ -494,28 +647,30 @@ class ResultsPage(QWidget):
         if d is None:
             return
         out = rep.get("outputs") or {}
-        t = self._thumb(d, rep)
-        if t:
-            pm = QPixmap(t)
-            self.preview.setPixmap(pm.scaled(self.preview.width() or 700, self.preview.height() or 300,
-                                             Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        else:
-            self.preview.setText("(no preview)")
+        self._show(self._thumb(d, rep))
         self.btn["explore"].setEnabled(bool(out.get("scene_ply")))
         self.btn["vr"].setEnabled(bool(out.get("scene_ply")))
         html = [f"<h3>{Path((rep.get('input') or {}).get('path', '')).name}</h3>",
-                f"<p>Status: <b>{rep.get('status')}</b> · backend: {(rep.get('backend') or {}).get('name', '—')}"
-                f" · time: {rep.get('runtime_s', '?')} s</p>"]
+                f"<p>Status: <b>{rep.get('status')}</b> · {(rep.get('backend') or {}).get('name', '—')}"
+                f" · {plans.took(rep.get('runtime_s'))}</p>"]
         if rep.get("error"):
             html.append(f"<p style='color:#e66'><b>Error</b> [{rep['error'].get('code')}]: "
                         f"{rep['error'].get('message')}</p>")
         ex = (rep.get("backend") or {}).get("extra") or {}
-        if ex.get("assembly") == "locked":            # a photo: what its quality mode did
-            mode = str(ex.get("mode") or (rep.get("options") or {}).get("mode") or "auto").capitalize()
-            fit = ((ex.get("precision") or {}).get("photo") or {}).get("fit") or {}
-            line = f"<p><b>Quality</b>: {mode} · {ex.get('gaussians', 0):,} splats"
-            if fit.get("used"):
-                line += f" · fitted to the photo ({fit.get('psnr_before', 0):.1f} → {fit.get('psnr_after', 0):.1f} dB)"
+        shown = [f"<a href='show:{key}'>{text}</a>" for key, name, text in PICTURES if (d / "export" / name).exists()]
+        if len(shown) > 1:
+            html.append("<p><b>Look at</b>: " + " · ".join(shown) + "</p>")
+        if ex.get("engine"):
+            c = plans.clean(ex)
+            line = f"<p><b>{plans.NAMES[c['coverage']]}</b>, {plans.NAMES[c['quality']]} quality"
+            if c["coverage"] != "front":
+                line += f", {plans.NAMES[c['background']].lower()}"
+            line += f" · {ex.get('splats') or 0:,} splats" + (" per frame" if out.get("splv") else "")
+            fit, seen = ex.get("fit") or {}, (ex.get("report") or {}).get("views") or {}
+            if fit.get("db_after"):
+                line += f" · corrected against the photo ({fit['db_before']:.1f} → {fit['db_after']:.1f} dB)"
+            if ex["engine"] == "person" and seen.get("good_views"):
+                line += f" · {seen['good_views']} of the views that the AI drew were used"
             html.append(line + "</p>")
         if out.get("splv"):
             html.append(f"<p><b>Splat video</b>: {out.get('frames')} frames at {out.get('fps')} fps, "
@@ -527,7 +682,7 @@ class ResultsPage(QWidget):
                         + f"<br><small>{PROVENANCE_HELP}</small></p>")
         for w in rep.get("warnings", []):
             html.append(f"<p>⚠ {w}</p>")
-        files = [out.get(k) for k in ("splv", "scene_ply", "splat", "obj") if out.get(k)]
+        files = [out.get(k) for k in ("splv", "scene_ply", "splat") if out.get(k)]
         if files:
             html.append("<p><b>Files</b><br>" + "<br>".join(Path(f).name for f in files) + "</p>")
         self.details.setHtml("".join(html))
@@ -564,9 +719,9 @@ class ComponentCard(QFrame):
         self.comp = comp
         self.setObjectName("card")
         g = QGridLayout(self)
-        title = QLabel(f"<b>{comp.name}</b>" + ("  <span style='color:#6c6'>recommended</span>" if comp.recommended else ""))
-        g.addWidget(title, 0, 0, 1, 3)
-        g.addWidget(note(comp.feature + (f"<br><i>{comp.note}</i>" if comp.note else "")), 1, 0, 1, 3)
+        g.addWidget(QLabel(f"<b>{comp.name}</b>"), 0, 0, 1, 3)
+        uses = ", ".join(u + (" (optional)" if u in comp.optional_for else "") for u in comp.used_by)
+        g.addWidget(note(f"{comp.feature}<br><i>For: {uses}</i>"), 1, 0, 1, 3)
         self.info = note("")
         g.addWidget(self.info, 2, 0, 1, 3)
         self.bar = QProgressBar()
@@ -619,9 +774,9 @@ class ComponentsPage(QWidget):
         head = QHBoxLayout()
         head.addWidget(h1("Components"))
         head.addStretch(1)
-        self.rec_btn = QPushButton("Install recommended")
+        self.rec_btn = QPushButton("Install everything")
         self.rec_btn.setObjectName("primary")
-        self.rec_btn.clicked.connect(self.install_recommended)
+        self.rec_btn.clicked.connect(self.install_all)
         head.addWidget(self.rec_btn)
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.clicked.connect(lambda: self.win.installer.cancel())
@@ -629,7 +784,8 @@ class ComponentsPage(QWidget):
         v.addLayout(head)
         v.addWidget(note(f"Engines and AI models are downloaded once from their original publishers into "
                          f"<code>{app_paths().root}</code>. Nothing you process ever leaves this computer. "
-                         "Downloads resume if interrupted and are verified before use."))
+                         "Downloads go on by themselves if the connection drops, and are verified before use. If you do not want "
+                         "everything, choose on the Create page what you want to make: it offers to install only what that needs."))
         orow = QHBoxLayout()
         self.old_note = note("")
         orow.addWidget(self.old_note, 1)
@@ -663,7 +819,7 @@ class ComponentsPage(QWidget):
         except (OSError, AttributeError):
             models, runtimes = [], []
         if models or runtimes:
-            gb = sum(b for _, b in models) / 2**30
+            gb = sum(b for _, b in models) / 1e9
             names = [n for n, _ in models] + runtimes
             self.old_note.setText(f"<b>Not used any more</b> (downloaded by earlier versions): {', '.join(names)}"
                                   + (f" — models {gb:.1f} GB" if models else "")
@@ -681,44 +837,29 @@ class ComponentsPage(QWidget):
             return
         freed = self.win.ctx.models.delete_unused()
         self.win.ctx.runtimes.delete_unused()
-        QMessageBox.information(self, APP_NAME, f"Deleted (models: {freed / 2**30:.1f} GB freed, plus the old "
+        QMessageBox.information(self, APP_NAME, f"Deleted (models: {freed / 1e9:.1f} GB freed, plus the old "
                                                 f"engines).")
         self.refresh()
 
-    def install_recommended(self):
-        from ..components import COMPONENTS, component_status
+    def install_all(self):
+        from ..components import COMPONENTS, to_install
 
-        todo = [c.id for c in COMPONENTS if c.recommended and not component_status(self.win.ctx, c)["installed"]]
+        todo = to_install(self.win.ctx, [c.id for c in COMPONENTS])
         if not todo:
-            QMessageBox.information(self, APP_NAME, "All recommended components are installed.")
+            QMessageBox.information(self, APP_NAME, "Everything is installed.")
             return
-        self.install(todo)
+        self.install([c.id for c in todo])
 
     def install(self, ids: list[str]):
-        from ..components import component_status, install_order
+        from ..components import size_gb, to_install
 
-        comps = [c for c in install_order(ids) if not component_status(self.win.ctx, c)["installed"]]
+        comps = to_install(self.win.ctx, ids)
         if not comps:
             return
-        mm = self.win.ctx.models
-        gated = [c for c in comps if c.kind == "model" and mm.entries[c.target].gated and not mm.is_installed(c.target)]
-        if gated and not self.win.settings.hf_token:
-            QMessageBox.information(
-                self, APP_NAME,
-                "<p>" + ", ".join(c.name for c in gated) + " is published behind a free licence agreement.</p>"
-                "<ol><li>Sign in at <a href='https://huggingface.co'>huggingface.co</a> and accept the licence on "
-                + " / ".join(f"<a href='{mm.entries[c.target].source}'>{mm.entries[c.target].source}</a>"
-                             for c in gated) + "</li><li>Create an access token (Settings → Access Tokens, type "
-                "'Read') and paste it in 2D2VR → Settings → Hugging Face token.</li>"
-                "<li>Install it again.</li></ol><p>The other components will be installed now.</p>")
-            comps = [c for c in comps if c not in gated]
-            if not comps:
-                return
         if not self._accept_licences(comps):
             return
-        total = sum((component_status(self.win.ctx, c)["size_gb"] or 0) for c in comps)
-        free = shutil.disk_usage(self.win.ctx.models.root).free / 2**30
-        if total and free < total * 1.2:
+        total, free = size_gb(self.win.ctx, comps), shutil.disk_usage(self.win.ctx.models.root).free / 1e9
+        if total and free < total * 1.1 + 2:
             QMessageBox.warning(self, APP_NAME, f"Not enough free disk space: about {total:.1f} GB needed, "
                                                 f"{free:.1f} GB free.")
             return
@@ -798,13 +939,10 @@ class SettingsPage(QWidget):
         v.addWidget(h1("Settings"))
         form = QFormLayout()
         self.profile = QComboBox()
-        self.profile.addItem("Personal / research use (all models)", "personal_research")
-        self.profile.addItem("Commercial use (only commercially licensed models)", "commercial")
+        self.profile.addItem("Personal and research use (everything)", "personal_research")
+        self.profile.addItem("Commercial use (only 360° of objects)", "commercial")
         self.profile.setCurrentIndex(0 if s.license_profile == "personal_research" else 1)
         form.addRow("Licence profile", self.profile)
-        self.cpu = QCheckBox("Allow CPU inference when no NVIDIA GPU is available (much slower)")
-        self.cpu.setChecked(s.allow_cpu)
-        form.addRow("CPU mode", self.cpu)
         orow = QHBoxLayout()
         self.outdir = QLineEdit(s.output_dir)
         self.outdir.setPlaceholderText("(keep results in the app's jobs folder only)")
@@ -813,10 +951,6 @@ class SettingsPage(QWidget):
         orow.addWidget(self.outdir, 1)
         orow.addWidget(ob)
         form.addRow("Also copy results to", orow)
-        self.token = QLineEdit(s.hf_token)
-        self.token.setEchoMode(QLineEdit.Password)
-        self.token.setPlaceholderText("only for gated models; stored on this computer only")
-        form.addRow("Hugging Face token", self.token)
         v.addLayout(form)
         from ..paths import app_paths
 
@@ -824,9 +958,7 @@ class SettingsPage(QWidget):
                          "environment variable <code>TWOD2VR_HOME</code> before starting the app."))
         v.addStretch(1)
         self.profile.currentIndexChanged.connect(self.save)
-        self.cpu.toggled.connect(self.save)
-        for w in (self.outdir, self.token):
-            w.editingFinished.connect(self.save)
+        self.outdir.editingFinished.connect(self.save)
 
     def _browse(self):
         d = QFileDialog.getExistingDirectory(self, "Copy results to")
@@ -837,13 +969,10 @@ class SettingsPage(QWidget):
     def save(self, *a):
         s = self.win.settings
         s.license_profile = self.profile.currentData()
-        s.allow_cpu = self.cpu.isChecked()
         s.output_dir = self.outdir.text().strip()
-        s.hf_token = self.token.text().strip()
         s.sanitize()
         s.save()
         self.win.ctx.license_profile = s.license_profile
-        self.win.ctx.allow_cpu = s.allow_cpu
         self.changed.emit()
 
 
@@ -886,12 +1015,13 @@ class DiagnosticsPage(QWidget):
         html = [f"<h3>{APP_NAME} {__version__}</h3>"]
         if self.win.hw:
             html.append("<h4>Hardware</h4><pre>" + format_report(self.win.hw) + "</pre>")
-        html.append("<h4>Backends</h4><table border=1 cellspacing=0 cellpadding=4>"
-                    "<tr><th>Backend</th><th>Maturity</th><th>Commercial</th><th>Available</th><th>Why not</th></tr>")
+        html.append("<h4>Engines, for the options chosen on the Create page</h4><table border=1 cellspacing=0 cellpadding=4>"
+                    "<tr><th>Engine</th><th>Commercial use</th><th>Ready</th><th>Why not</th><th>Better with</th></tr>")
+        choices = plans.clean(vars(self.win.settings))
         for b in all_backends():
-            av = b.availability(self.win.ctx, self.win.hw, {"mode": self.win.settings.mode})
-            html.append(f"<tr><td>{b.display_name}</td><td>{b.maturity}</td><td>{'yes' if b.commercial_use else 'no'}"
-                        f"</td><td>{'yes' if av.ok else 'no'}</td><td>{'<br>'.join(av.reasons)}</td></tr>")
+            av = b.availability(self.win.ctx, self.win.hw, choices)
+            html.append(f"<tr><td>{b.display_name}</td><td>{'yes' if b.commercial_use else 'no'}"
+                        f"</td><td>{'yes' if av.ok else 'no'}</td><td>{'<br>'.join(av.reasons)}</td><td>{'<br>'.join(av.better_with)}</td></tr>")
         html.append("</table>")
         if self.last_report:
             html.append("<h4>Last job report</h4><pre>" +

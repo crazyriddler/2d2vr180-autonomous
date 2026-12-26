@@ -118,6 +118,8 @@ def test_a_clip(tmp_path, results):
     # the same splats in every frame: those of the arms travel, those of the legs stay
     way = np.linalg.norm(moved[3] - moved[0], axis=1)
     assert np.quantile(way, 0.99) > 0.15 and np.median(way) < 0.03
+    kinds = np.load(r["outputs"]["provenance"])
+    assert len(kinds) == r["count"] and (kinds == splat_io.INFERRED).mean() > 0.2 and (kinds == splat_io.GENERATIVE).mean() > 0.2
 
 
 def test_pictures_are_read_ahead_in_order(tmp_path):
@@ -135,12 +137,17 @@ def test_pictures_are_read_ahead_in_order(tmp_path):
     assert kept(0, 2)[0] is kept(0, 2)[0]
 
 
+def filters(checkpoints):
+    """The released VGG-19 file's tensors, with random numbers."""
+    torch.manual_seed(0)
+    return {k: 0.05 * torch.randn(v[1]) for k, v in checkpoints["vgg19"]["tensors"].items() if k.startswith("conv")}
+
+
 def test_the_perceptual_distance(tmp_path, checkpoints):
     """The released file's layers, with random weights; none for the same picture, more for a different one."""
     from safetensors.torch import save_file
 
-    torch.manual_seed(0)
-    save_file({k: 0.05 * torch.randn(v[1]) for k, v in checkpoints["vgg19"]["tensors"].items() if k.startswith("conv")}, tmp_path / "vgg.safetensors")
+    save_file(filters(checkpoints), tmp_path / "vgg.safetensors")
     look = W.Perceptual(str(tmp_path / "vgg.safetensors"), torch.device("cpu"), torch)
     a = torch.rand(64, 48, 3, requires_grad=True)
     b = (a.detach() + 0.1 * torch.randn(64, 48, 3)).clamp(0, 1)

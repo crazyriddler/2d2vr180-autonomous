@@ -1,5 +1,5 @@
-"""Splat videos (.splv) in the app: the codec shared with the workers (workers/splv_codec.py, numpy + zlib
-only) loaded once, plus conversions to the app's scene model."""
+"""The splat files that the workers write, in the app: splat videos (.splv, workers/splv_codec.py) and the splats of a
+photo (.npz, workers/splat_io.py). Both modules need NumPy only and are shared with the workers."""
 
 from __future__ import annotations
 
@@ -11,19 +11,29 @@ import numpy as np
 from .paths import workers_dir
 from .scene import INFERRED, Camera, GaussianScene
 
-_codec = None
+_shared: dict = {}
 
 
-def codec():
-    """The splv_codec module from the workers folder (the app and the workers share one implementation)."""
-    global _codec
-    if _codec is None:
-        spec = importlib.util.spec_from_file_location("twod2vr_splv_codec", workers_dir() / "splv_codec.py")
+def shared(name: str):
+    """A module of the workers folder, loaded once (the app and the workers share one implementation)."""
+    if name not in _shared:
+        spec = importlib.util.spec_from_file_location(f"twod2vr_{name}", workers_dir() / f"{name}.py")
         mod = importlib.util.module_from_spec(spec)
         assert spec.loader is not None
         spec.loader.exec_module(mod)
-        _codec = mod
-    return _codec
+        _shared[name] = mod
+    return _shared[name]
+
+
+def codec():
+    return shared("splv_codec")
+
+
+def load_splats(path: Path) -> GaussianScene:
+    """The splats of a photo as a worker left them, with the photo's camera and where each one comes from."""
+    d = shared("splat_io").load(path)
+    return GaussianScene(d["means"], d["scales"], d["quats"], d["opacity"], d["colors"], d["provenance"],
+                         cameras=[camera_of(d)], metric_scale=True)
 
 
 def is_splv(path) -> bool:
@@ -35,6 +45,7 @@ def is_splv(path) -> bool:
 
 
 def camera_of(header: dict) -> Camera:
+    """The camera in a file's header."""
     c = header["camera"]
     return Camera(int(c["width"]), int(c["height"]), float(c["fx"]), float(c["fy"]), float(c["cx"]), float(c["cy"]))
 

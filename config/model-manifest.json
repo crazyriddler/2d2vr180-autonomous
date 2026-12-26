@@ -1,11 +1,11 @@
 {
   "schema_version": 2,
-  "generated": "2026-10-30",
-  "hash_policy": "Pinned sha256/size are enforced. Hugging Face entries were resolved on 2026-09-27 by the Windows CI integration job (scripts/ci_integration.py: HF API LFS metadata + model-card licence). Non-LFS JSON files carry size only. The Apple SHARP checkpoint has no published hash: it is recorded on first download (trust-on-first-use).",
+  "generated": "2026-12-26",
+  "hash_policy": "Every file has its SHA256 and size pinned, and a download that differs is discarded. Revisions, sizes and hashes were read from Hugging Face's own metadata by the resolve-models job of build.yml (scripts/resolve_models.py) on 2026-09-27 (MoGe-3, Sapiens2) and 2026-12-25 (the rest).",
   "models": [
     {
       "id": "moge-3-vitl",
-      "display_name": "MoGe-3 ViT-L — the photo's geometry for Real 3D (sharper, better scale and focal)",
+      "display_name": "MoGe-3 Large (Microsoft): measures the picture in metres, its lens and its vertical",
       "source": "https://huggingface.co/Ruicheng/moge-3-vitl",
       "revision": "184008f877d7ad1ad4c2cd2182a9bd1f63d0e5be",
       "license": "MIT (Hugging Face model card: license: mit)",
@@ -14,7 +14,9 @@
       "redistributable": true,
       "required_vram_gb": 6,
       "backends": [
-        "photo_locked"
+        "front",
+        "person",
+        "object"
       ],
       "requires_acceptance": true,
       "gated": false,
@@ -26,11 +28,11 @@
           "size_bytes": 1481333394
         }
       ],
-      "notes": "Real 3D (rc48): depth, field of view and metric scale of the original photo; runs in photo-cu128 (FlexGEMM Triton kernels). MoGe-2 is used when it is not installed."
+      "notes": "Distance of everything in the picture, in metres, and the lens it was taken with. Videos and the Preview quality use this one."
     },
     {
       "id": "moge-3-vitg",
-      "display_name": "MoGe-3 Giant — the photo's geometry for Real 3D, most accurate (used for photos when installed)",
+      "display_name": "MoGe-3 Giant (Microsoft): the same measurement with a network four times bigger",
       "source": "https://huggingface.co/Ruicheng/moge-3-vitg",
       "revision": "6ef26c5a4b4148dab5ccaacdb08b72dc66380475",
       "license": "MIT (Hugging Face model card: license: mit)",
@@ -39,7 +41,9 @@
       "redistributable": true,
       "required_vram_gb": 8,
       "backends": [
-        "photo_locked"
+        "front",
+        "person",
+        "object"
       ],
       "requires_acceptance": true,
       "gated": false,
@@ -51,111 +55,36 @@
           "size_bytes": 5003249242
         }
       ],
-      "notes": "Real 3D (2.0.0-rc7): MoGe-3 with the ViT-G backbone (1.25B parameters, same code as MoGe-3 Large); photos use it instead of the Large model when it is installed. Splat videos keep the Large model (speed)."
+      "notes": "Used for photos in Standard and Maximum quality when it is installed."
     },
     {
-      "id": "depth-pro",
-      "display_name": "Apple Depth Pro — a second measured depth for Real 3D photos (sharp edges, lens check)",
-      "source": "https://huggingface.co/apple/DepthPro",
-      "revision": "ccd1350a774eb2248bcdfb3be430e38f1d3087ef",
-      "license": "Apple Machine Learning Research Model License (apple-amlr: research purposes only, non-commercial)",
-      "license_url": "https://github.com/apple/ml-depth-pro/blob/9e65e4dbe9568d23c546fcec53302b10445e109e/LICENSE",
+      "id": "infinisplat",
+      "display_name": "InfiniSplat (Zhejiang University): draws relief, edges and splats at any density",
+      "source": "https://huggingface.co/PLUS-WAVE/InfiniSplat",
+      "revision": "455dc3f21f3b2ddba37df65443112882fc6016d2",
+      "license": "Project Registration License v1.0 (free; personal use needs nothing, a company must register its project)",
+      "license_url": "https://github.com/zju3dv/InfiniSplat/blob/main/LICENSE",
       "commercial_use": false,
-      "redistributable": false,
-      "required_vram_gb": 4,
-      "backends": [
-        "photo_locked"
-      ],
-      "requires_acceptance": true,
-      "gated": false,
-      "files": [
-        {
-          "path": "depth_pro.pt",
-          "url": "https://huggingface.co/apple/DepthPro/resolve/ccd1350a774eb2248bcdfb3be430e38f1d3087ef/depth_pro.pt",
-          "sha256": "3eb35ca68168ad3d14cb150f8947a4edf85589941661fdb2686259c80685c0ce",
-          "size_bytes": 1904446787
-        }
-      ],
-      "notes": "Real 3D (2.0.0-rc7): metric depth with the sharpest object boundaries and its own focal-length estimate (Bochkovskii et al., ICLR 2025). Joined to MoGe-3 (overall shape from both, edges from Depth Pro) and used to check the EXIF lens. Same file as https://ml-site.cdn-apple.com/models/depth-pro/depth_pro.pt (same SHA256)."
-    },
-    {
-      "id": "yunet-face",
-      "display_name": "YuNet face detector — real-world scale check for Real 3D (eye distance)",
-      "source": "https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet",
-      "revision": "2023mar",
-      "license": "MIT (opencv_zoo models/face_detection_yunet/LICENSE)",
-      "license_url": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/LICENSE",
-      "commercial_use": true,
       "redistributable": true,
-      "required_vram_gb": 0,
+      "required_vram_gb": 8,
       "backends": [
-        "photo_locked"
-      ],
-      "requires_acceptance": false,
-      "gated": false,
-      "files": [
-        {
-          "path": "face_detection_yunet_2023mar.onnx",
-          "url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
-          "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
-          "size_bytes": 232589
-        }
-      ],
-      "notes": "Real 3D (rc56): finds faces and eyes (OpenCV FaceDetectorYN, CPU) so the photo's measured depth can be checked against the adult eye distance (56-70 mm)."
-    },
-    {
-      "id": "sapiens2-pointmap-1b",
-      "display_name": "Sapiens2-1B Pointmap — people's 3D shape for Real 3D",
-      "source": "https://huggingface.co/facebook/sapiens2-pointmap-1b",
-      "revision": "54215eb82a4d9cbeabdc5c2c2e1b09086212e6f1",
-      "license": "Sapiens2 License (Meta; Hugging Face card: license other / sapiens2-license)",
-      "license_url": "https://github.com/facebookresearch/sapiens2/blob/main/LICENSE.md",
-      "commercial_use": false,
-      "redistributable": false,
-      "required_vram_gb": 5,
-      "backends": [
-        "photo_locked"
+        "front"
       ],
       "requires_acceptance": true,
       "gated": false,
       "files": [
         {
-          "path": "sapiens2_1b_pointmap.safetensors",
-          "url": "https://huggingface.co/facebook/sapiens2-pointmap-1b/resolve/54215eb82a4d9cbeabdc5c2c2e1b09086212e6f1/sapiens2_1b_pointmap.safetensors",
-          "sha256": "8080030066063231a47f02ce65b9ae27d7f7510d6320c4842f815620c832ec00",
-          "size_bytes": 6518452960
+          "path": "checkpoints/infinisplat_lidar.ckpt",
+          "url": "https://huggingface.co/PLUS-WAVE/InfiniSplat/resolve/455dc3f21f3b2ddba37df65443112882fc6016d2/checkpoints/infinisplat_lidar.ckpt",
+          "sha256": "6e6170e2f001779873219987a04b49bdcbb7c600f2e51e0996191686417fa2a3",
+          "size_bytes": 2670917070
         }
       ],
-      "notes": "Real 3D (rc58): per-pixel 3D of people (Meta Sapiens2, ICLR 2026, trained on 1B human images and synthetic scans) - faces, noses and bodies with their real relief; also a distance cue for the real-world scale. Runs in photo-cu128 (vendored backbone, workers/sapiens2_backbone.py)."
-    },
-    {
-      "id": "sapiens2-normal-1b",
-      "display_name": "Sapiens2-1B surface normals — people's fine relief for Real 3D",
-      "source": "https://huggingface.co/facebook/sapiens2-normal-1b",
-      "revision": "3480505c6690732dfdc91e7078213dba14844ab3",
-      "license": "Sapiens2 License (Meta; Hugging Face card: license other / sapiens2-license)",
-      "license_url": "https://github.com/facebookresearch/sapiens2/blob/main/LICENSE.md",
-      "commercial_use": false,
-      "redistributable": false,
-      "required_vram_gb": 5,
-      "backends": [
-        "photo_locked"
-      ],
-      "requires_acceptance": true,
-      "gated": false,
-      "files": [
-        {
-          "path": "sapiens2_1b_normal.safetensors",
-          "url": "https://huggingface.co/facebook/sapiens2-normal-1b/resolve/3480505c6690732dfdc91e7078213dba14844ab3/sapiens2_1b_normal.safetensors",
-          "sha256": "74283c838275d30022149e14b1512797c35c95b971f74a43fc010f1dd15ea012",
-          "size_bytes": 6157412276
-        }
-      ],
-      "notes": "Real 3D (2.0.0-rc7): per-pixel surface normals of people (camera frame) - folds of clothes, fingers, the relief of a face - joined to their depth as its slopes. Same vendored backbone as the pointmap model; NormalHead checked against sapiens.dense (parameter names and shapes identical to the checkpoint)."
+      "notes": "The variant that takes a measured depth: here MoGe-3's. Includes DINOv3 encoders (DINOv3 License)."
     },
     {
       "id": "sapiens2-seg-0.4b",
-      "display_name": "Sapiens2-0.4B body-part segmentation — where the people are, for Real 3D",
+      "display_name": "Sapiens2 body parts (Meta): where the people are",
       "source": "https://huggingface.co/facebook/sapiens2-seg-0.4b",
       "revision": "449b3c5335e6722bb94990abdd1aa6e612432f22",
       "license": "Sapiens2 License (Meta; Hugging Face card: license other / sapiens2-license)",
@@ -164,7 +93,8 @@
       "redistributable": false,
       "required_vram_gb": 2,
       "backends": [
-        "photo_locked"
+        "front",
+        "person"
       ],
       "requires_acceptance": true,
       "gated": false,
@@ -176,32 +106,182 @@
           "size_bytes": 1626451404
         }
       ],
-      "notes": "Real 3D (rc58): outline of the people (29 body parts, 0 = background) so Sapiens2's shape is used only on them."
+      "notes": "Outline of the people (29 body parts), so that what is made for people is used only on them."
     },
     {
-      "id": "sharp",
-      "display_name": "Apple SHARP — single image to 3D Gaussians",
-      "source": "https://github.com/apple/ml-sharp",
-      "revision": "sharp_2572gikvuh.pt (upstream commit aed6527499ef91cba3b54c18d49a870f25947190)",
-      "license": "Apple Machine Learning Research Model License (research purposes only, non-commercial)",
-      "license_url": "https://github.com/apple/ml-sharp/blob/aed6527499ef91cba3b54c18d49a870f25947190/LICENSE_MODEL",
+      "id": "sapiens2-pointmap-1b",
+      "display_name": "Sapiens2 3D shape of people (Meta): faces, folds and hands with their own relief",
+      "source": "https://huggingface.co/facebook/sapiens2-pointmap-1b",
+      "revision": "54215eb82a4d9cbeabdc5c2c2e1b09086212e6f1",
+      "license": "Sapiens2 License (Meta; Hugging Face card: license other / sapiens2-license)",
+      "license_url": "https://github.com/facebookresearch/sapiens2/blob/main/LICENSE.md",
       "commercial_use": false,
       "redistributable": false,
-      "required_vram_gb": 6,
+      "required_vram_gb": 5,
       "backends": [
-        "photo_locked"
+        "front",
+        "person"
       ],
       "requires_acceptance": true,
       "gated": false,
       "files": [
         {
-          "path": "sharp_2572gikvuh.pt",
-          "url": "https://ml-site.cdn-apple.com/models/sharp/sharp_2572gikvuh.pt",
-          "sha256": null,
-          "size_bytes": null
+          "path": "sapiens2_1b_pointmap.safetensors",
+          "url": "https://huggingface.co/facebook/sapiens2-pointmap-1b/resolve/54215eb82a4d9cbeabdc5c2c2e1b09086212e6f1/sapiens2_1b_pointmap.safetensors",
+          "sha256": "8080030066063231a47f02ce65b9ae27d7f7510d6320c4842f815620c832ec00",
+          "size_bytes": 6518452960
         }
       ],
-      "notes": "Research-only. Never bundled. Enabled only when the user selects the research/personal license profile and accepts the Apple model license. Splatline reports ~2.5 GB."
+      "notes": "Front: the people keep their real relief. 180°/360°: it measures the pictures all around, filmed and generated."
+    },
+    {
+      "id": "4danyone",
+      "display_name": "4DAnyone (Ant Research): the same person seen at the same time by cameras all around",
+      "source": "https://huggingface.co/AntResearch/4DAnyone",
+      "revision": "cf5c5a1f5dc8a98d102ae00f5658fbd94beb2002",
+      "license": "Several: 4DAnyone and Wan 2.2 Apache-2.0; Turbo adapter CC BY-NC-SA 4.0 (non-commercial); VGG-19 CC BY 4.0",
+      "license_url": "https://huggingface.co/AntResearch/4DAnyone/blob/main/LICENSE.md",
+      "commercial_use": false,
+      "redistributable": true,
+      "required_vram_gb": 14,
+      "backends": [
+        "person"
+      ],
+      "requires_acceptance": true,
+      "gated": false,
+      "files": [
+        {
+          "path": "4danyone/model.safetensors",
+          "url": "https://huggingface.co/AntResearch/4DAnyone/resolve/cf5c5a1f5dc8a98d102ae00f5658fbd94beb2002/4danyone/model.safetensors",
+          "sha256": "aff60b0db2d333bd9e960a9cf3333cc8dd40fe76614a22f75a0da72be4e8289f",
+          "size_bytes": 12296825310
+        },
+        {
+          "path": "4danyone/Wan2.2_VAE.pth",
+          "url": "https://huggingface.co/AntResearch/4DAnyone/resolve/cf5c5a1f5dc8a98d102ae00f5658fbd94beb2002/4danyone/Wan2.2_VAE.pth",
+          "sha256": "20eb789667fa5e60e7516bf509512f6cb61f01b0aa0695eadaea930c13892b36",
+          "size_bytes": 2818839170
+        },
+        {
+          "path": "4danyone/Wan22_TI2V_5B_Turbo_lora_rank_64_fp16.safetensors",
+          "url": "https://huggingface.co/AntResearch/4DAnyone/resolve/cf5c5a1f5dc8a98d102ae00f5658fbd94beb2002/4danyone/Wan22_TI2V_5B_Turbo_lora_rank_64_fp16.safetensors",
+          "sha256": "0ace5244e3d1256f884662c261b017249796cf5b95f05d5ed93cc02a478967b8",
+          "size_bytes": 332348584
+        },
+        {
+          "path": "4danyone/prompt_context.safetensors",
+          "url": "https://huggingface.co/AntResearch/4DAnyone/resolve/cf5c5a1f5dc8a98d102ae00f5658fbd94beb2002/4danyone/prompt_context.safetensors",
+          "sha256": "50a71c4447c2121837f09619946a8190e2bddd76ed1baffac0a5f1b3b430a669",
+          "size_bytes": 4194840
+        },
+        {
+          "path": "perceptual/imagenet-vgg-verydeep-19-conv.safetensors",
+          "url": "https://huggingface.co/AntResearch/4DAnyone/resolve/cf5c5a1f5dc8a98d102ae00f5658fbd94beb2002/perceptual/imagenet-vgg-verydeep-19-conv.safetensors",
+          "sha256": "0beaf06caed0d0b752022c756bdf1752e941652ea30cf91e593438797f3293db",
+          "size_bytes": 61221640
+        }
+      ],
+      "notes": "The network that draws the views (SIGGRAPH Asia 2026), its 4-step adapter, the video codec of Wan 2.2 and the VGG-19 filters with which the splats are compared with the pictures. 15.5 GB."
+    },
+    {
+      "id": "sam-3d-body",
+      "display_name": "SAM 3D Body (Meta): skeleton and skin of the person in every frame",
+      "source": "https://huggingface.co/jetjodh/sam-3d-body-dinov3",
+      "revision": "1f026b2cc9076fd460243dae553cff9b0dcd199d",
+      "license": "SAM License (Meta)",
+      "license_url": "https://github.com/facebookresearch/sam-3d-body/blob/main/LICENSE",
+      "commercial_use": true,
+      "redistributable": true,
+      "required_vram_gb": 6,
+      "backends": [
+        "person"
+      ],
+      "requires_acceptance": true,
+      "gated": false,
+      "files": [
+        {
+          "path": "model.ckpt",
+          "url": "https://huggingface.co/jetjodh/sam-3d-body-dinov3/resolve/1f026b2cc9076fd460243dae553cff9b0dcd199d/model.ckpt",
+          "sha256": "b5a2f9d305dd02626b967aa2e86021fba07065df66ce7a7e00ffb9664f150abf",
+          "size_bytes": 2109129346
+        },
+        {
+          "path": "assets/mhr_model.pt",
+          "url": "https://huggingface.co/jetjodh/sam-3d-body-dinov3/resolve/1f026b2cc9076fd460243dae553cff9b0dcd199d/assets/mhr_model.pt",
+          "sha256": "352e271a6c42729c68554ceaea0c955e866970160c31e35506d782dc0f7377bc",
+          "size_bytes": 696110248
+        }
+      ],
+      "notes": "Meta's own files (same SHA256 as facebook/sam-3d-body-dinov3), from a copy that does not ask for a form. The SAM License forbids military, weapons, nuclear and espionage uses."
+    },
+    {
+      "id": "birefnet",
+      "display_name": "BiRefNet: cuts out people, animals and things, with their hair",
+      "source": "https://huggingface.co/ZhengPeng7/BiRefNet",
+      "revision": "ee8863f3d5a45cee9a24359528309b5b8b8ced06",
+      "license": "MIT",
+      "license_url": "https://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE",
+      "commercial_use": true,
+      "redistributable": true,
+      "required_vram_gb": 4,
+      "backends": [
+        "person",
+        "object"
+      ],
+      "requires_acceptance": true,
+      "gated": false,
+      "files": [
+        {
+          "path": "model.safetensors",
+          "url": "https://huggingface.co/ZhengPeng7/BiRefNet/resolve/ee8863f3d5a45cee9a24359528309b5b8b8ced06/model.safetensors",
+          "sha256": "9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154",
+          "size_bytes": 444473596
+        }
+      ],
+      "notes": "Outlines of the filmed person, of every generated view and of the object."
+    },
+    {
+      "id": "triposplat",
+      "display_name": "TripoSplat (VAST / Tripo): a whole object from one photo",
+      "source": "https://huggingface.co/VAST-AI/TripoSplat",
+      "revision": "56a96e603204ec410c4da60c13ea4fa09a2169a9",
+      "license": "MIT (its DINOv3 image encoder: DINOv3 License, Meta)",
+      "license_url": "https://github.com/VAST-AI-Research/TripoSplat/blob/main/LICENSE",
+      "commercial_use": true,
+      "redistributable": true,
+      "required_vram_gb": 8,
+      "backends": [
+        "object"
+      ],
+      "requires_acceptance": true,
+      "gated": false,
+      "files": [
+        {
+          "path": "diffusion_models/triposplat_fp16.safetensors",
+          "url": "https://huggingface.co/VAST-AI/TripoSplat/resolve/56a96e603204ec410c4da60c13ea4fa09a2169a9/diffusion_models/triposplat_fp16.safetensors",
+          "sha256": "c870b97ac1d6bc9177608a5ec625e19ef9f3c5019aa68f64b0fb7803abcd6d20",
+          "size_bytes": 741106994
+        },
+        {
+          "path": "vae/triposplat_vae_decoder_fp16.safetensors",
+          "url": "https://huggingface.co/VAST-AI/TripoSplat/resolve/56a96e603204ec410c4da60c13ea4fa09a2169a9/vae/triposplat_vae_decoder_fp16.safetensors",
+          "sha256": "ed0d0c3d43b599e326845d0ec70f3cf77be9a55e2d97627ac3b34d2830763cc8",
+          "size_bytes": 576148442
+        },
+        {
+          "path": "vae/flux2-vae.safetensors",
+          "url": "https://huggingface.co/VAST-AI/TripoSplat/resolve/56a96e603204ec410c4da60c13ea4fa09a2169a9/vae/flux2-vae.safetensors",
+          "sha256": "d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5",
+          "size_bytes": 336213556
+        },
+        {
+          "path": "clip_vision/dino_v3_vit_h.safetensors",
+          "url": "https://huggingface.co/VAST-AI/TripoSplat/resolve/56a96e603204ec410c4da60c13ea4fa09a2169a9/clip_vision/dino_v3_vit_h.safetensors",
+          "sha256": "a29ef35101a16966972a0d50732a6f3a608ff7cfffb2afa9bbe9007cb842cc53",
+          "size_bytes": 1681247696
+        }
+      ],
+      "notes": "Imagines up to 262,144 splats of the thing or animal in a photo, all sides included."
     }
   ]
 }

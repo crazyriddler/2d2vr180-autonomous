@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from .paths import app_paths, bundled_bin_dir, config_dir
+from .paths import app_paths, bundled_bin_dir, config_dir, workers_dir
 
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -41,7 +41,7 @@ class RuntimeSpec:
     approx_size_gb: float | None = None
     status: str = "unverified"
     smoke_test: str = ""
-    network_at_inference: bool = False    # recon3d fetches its own checkpoints on first use
+    network_at_inference: bool = False    # no runtime of 3.0 needs it
 
     @classmethod
     def from_dict(cls, d: dict) -> "RuntimeSpec":
@@ -197,7 +197,8 @@ class RuntimeManager:
             idx += ["--extra-index-url", spec.extra_index]
         req = d / "requirements.lock.txt"
         req.write_text("\n".join(self.lock_lines(rid)) + "\n", encoding="utf-8")
-        run([uv, "pip", "install", "--python", py, "--no-deps", *idx, "-r", str(req)])
+        # sync: exactly these packages; those that only an older version of the app used are removed
+        run([uv, "pip", "sync", "--python", py, *idx, str(req)])
         pip_archives = [a for a in spec.archives_no_deps if not a.get("copy_package")]
         if pip_archives:
             run([uv, "pip", "install", "--python", py, "--no-deps", *[a["url"] for a in pip_archives]])
@@ -206,7 +207,7 @@ class RuntimeManager:
                 self._copy_package(py, a, log, cancel)
         smoke = None
         if spec.smoke_test:
-            r = subprocess.run([py, "-c", spec.smoke_test], capture_output=True, text=True,
+            r = subprocess.run([py, "-c", spec.smoke_test], capture_output=True, text=True, cwd=workers_dir(),
                                env=self.worker_env(rid), creationflags=_NO_WINDOW)
             smoke = {"ok": r.returncode == 0, "stdout": r.stdout[-500:], "stderr": r.stderr[-2000:],
                      "cuda": "cuda True" in r.stdout}
@@ -320,10 +321,8 @@ class RuntimeManager:
         return ok
 
     def _copy_package(self, py: str, archive: dict, log, cancel) -> None:
-        """Install a pure-Python package straight from a commit archive, for upstream projects
-        whose packaging omits subpackages (stable-virtual-camera ships only 'seva', not
-        'seva.modules', when installed non-editable) or that need no build at all (Depth Pro: 'subdir'
-        names the folder holding the package in the archive)."""
+        """Copies a Python package out of a commit archive, for projects that cannot be installed with pip or whose
+        packaging asks for much that is not needed here. 'subdir': the folder in the archive that holds the package."""
         import io
         import urllib.request
         import zipfile

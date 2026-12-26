@@ -12,4 +12,4 @@ def test_cli_survives_legacy_windows_code_page(tmp_path):
                TWOD2VR_HOME=str(tmp_path / "home"))
     r = subprocess.run([sys.executable, "-m", "twod2vr.cli", "backends"], capture_output=True, env=env)
     assert r.returncode == 0, r.stderr.decode(errors="replace")
-    assert b"photo_locked" in r.stdout and b"splat_video" in r.stdout
+    assert all(name in r.stdout for name in (b"-- front ", b"-- person ", b"-- object "))

@@ -6,21 +6,43 @@ from twod2vr.backends.base import JobInput
 from twod2vr.selector import select
 
 
-def test_photo_goes_to_real3d_and_video_to_splat_video(ctx, rtx4080, tmp_path):
-    for mode in ("auto", "quality", "fast"):
-        assert select(JobInput(tmp_path / "a.jpg", "photo", tmp_path), rtx4080, ctx, mode).backend.id == "photo_locked"
-        assert select(JobInput(tmp_path / "a.mp4", "video", tmp_path), rtx4080, ctx, mode).backend.id == "splat_video"
+def choose(ctx, hw, name, **choices):
+    kind = "video" if name.endswith("mp4") else "photo"
+    return select(JobInput(Path(name), kind, Path(".")), hw, ctx, choices)
 
 
-def test_missing_models_are_explained(ctx, rtx4080, tmp_path):
-    ctx.models.delete("moge-3-vitl")
-    sel = select(JobInput(tmp_path / "a.mp4", "video", tmp_path), rtx4080, ctx, "auto")
-    assert sel.backend is None
-    rej = {r["backend"]: r["reasons"] for r in sel.rejected}
-    assert any("moge-3-vitl" in r for r in rej["splat_video"])
+def test_the_choices_decide_the_engine(ctx, rtx4080):
+    for name in ("a.jpg", "a.mp4"):
+        assert choose(ctx, rtx4080, name).backend.id == "front"
+        for coverage in ("half", "full"):
+            assert choose(ctx, rtx4080, name, coverage=coverage, subject="person").backend.id == "person"
+    sel = choose(ctx, rtx4080, "a.jpg", coverage="full")                     # a person if there is one, else the object
+    assert sel.backend.id == "person" and [b.id for b in sel.others] == ["object"] and not sel.notes
+    assert not choose(ctx, rtx4080, "a.mp4", coverage="full").others
+    assert choose(ctx, rtx4080, "a.jpg", coverage="half", subject="object").backend.id == "object"
+    assert sel.to_dict()["choices"]["coverage"] == "full" and sel.to_dict()["others"] == ["object"]
+
+
+def test_what_is_missing_is_explained(ctx, rtx4080):
+    ctx.models.delete("infinisplat")
+    sel = choose(ctx, rtx4080, "a.mp4")
+    assert sel.backend is None and "infinisplat" in str(sel.rejected)
+    assert choose(ctx, rtx4080, "a.mp4", coverage="half").backend.id == "person"                    # only the scene needs it there
+    assert choose(ctx, rtx4080, "a.mp4", coverage="half", background="scene").backend is None
+    ctx.runtimes.missing = {"render-cu124"}
+    sel = choose(ctx, rtx4080, "a.jpg", coverage="half", subject="person")
+    assert sel.backend is None and "render-cu124" in str(sel.rejected)
+    assert choose(ctx, rtx4080, "a.jpg", coverage="half", subject="object").backend.id == "object"
+
+
+def test_the_graphics_card_must_be_large_enough(ctx, rtx4080):
+    rtx4080.gpus[0].total_mib = 12_282
+    assert choose(ctx, rtx4080, "a.jpg").backend.id == "front"
+    sel = choose(ctx, rtx4080, "a.jpg", coverage="full", subject="person")
+    assert sel.backend is None and "14 GB" in str(sel.rejected) and "12.0 GB" in str(sel.rejected)
     rtx4080.gpus[0].total_mib = 6144
-    sel = select(JobInput(tmp_path / "a.jpg", "photo", tmp_path), rtx4080, ctx, "auto")
-    assert sel.backend is None and any("8 GB" in r for r in sel.rejected[0]["reasons"])
+    sel = choose(ctx, rtx4080, "a.jpg")
+    assert sel.backend is None and "8 GB" in str(sel.rejected)
 
 
 def test_runtime_manager_state(tmp_path):
@@ -64,10 +86,23 @@ def test_upstream_lock_complete():
     for r in lock["repositories"]:
         assert len(r["commit"]) == 40 and r["code_license"] and r["category"] in lock["license_categories"]
         assert r["gpu_smoke_test"]
+    from twod2vr.backends import all_backends
+
+    names = {r["name"] for r in lock["repositories"]}
+    for b in all_backends():
+        assert b.upstream and set(b.upstream) <= names, b.id
+    # the code that the runtime copies is the one that was read
+    commits = {r["commit"] for r in lock["repositories"] + lock["auxiliary_archives"]}
+    from twod2vr.runtimes import load_runtime_manifest
+
+    for spec in load_runtime_manifest().values():
+        for a in spec.archives_no_deps:
+            sha = re.search(r"[0-9a-f]{40}", a["url"]).group()
+            assert sha in commits or "gsplat" in a["url"], a["url"]
 
 
 def test_copy_package_installs_subpackages_from_archive(tmp_path, monkeypatch):
-    """stable-virtual-camera's packaging drops seva.modules; the installer copies the package tree."""
+    """Projects that are not made to be installed: only their package is copied, whole."""
     import io
     import sys
     import urllib.request
@@ -77,8 +112,8 @@ def test_copy_package_installs_subpackages_from_archive(tmp_path, monkeypatch):
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("repo-abc/seva/__init__.py", "")
-        z.writestr("repo-abc/seva/modules/layers.py", "X = 1\n")
+        z.writestr("repo-abc/net/__init__.py", "")
+        z.writestr("repo-abc/net/modules/layers.py", "X = 1\n")
         z.writestr("repo-abc/demo.py", "")
         z.writestr("repo-abc/third_party/x.py", "")
 
@@ -98,20 +133,19 @@ def test_copy_package_installs_subpackages_from_archive(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": str(site),
                                                                           "stderr": ""})())
     rm = RuntimeManager(root=tmp_path / "rt", specs={})
-    rm._copy_package(sys.executable, {"url": "https://x/archive/abc.zip", "copy_package": "seva"}, lambda m: None, None)
-    assert (site / "seva" / "modules" / "layers.py").read_text() == "X = 1\n"
+    rm._copy_package(sys.executable, {"url": "https://x/archive/abc.zip", "copy_package": "net"}, lambda m: None, None)
+    assert (site / "net" / "modules" / "layers.py").read_text() == "X = 1\n"
     assert not (site / "demo.py").exists() and not (site / "third_party").exists()
-    # a src-layout project (Depth Pro): the package is under src/
+    # the package of some projects is under src/
     buf.seek(0)
     buf.truncate()
     with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("ml-depth-pro-abc/src/depth_pro/__init__.py", "")
-        z.writestr("ml-depth-pro-abc/src/depth_pro/network/vit.py", "Y = 2\n")
-        z.writestr("ml-depth-pro-abc/tests/test_x.py", "")
-    rm._copy_package(sys.executable, {"url": "https://x/archive/abc.zip", "copy_package": "depth_pro",
-                                      "subdir": "src"}, lambda m: None, None)
+        z.writestr("other-abc/src/other/__init__.py", "")
+        z.writestr("other-abc/src/other/network/vit.py", "Y = 2\n")
+        z.writestr("other-abc/tests/test_x.py", "")
+    rm._copy_package(sys.executable, {"url": "https://x/archive/abc.zip", "copy_package": "other", "subdir": "src"}, lambda m: None, None)
     monkeypatch.setattr(subprocess, "run", real_run)
-    assert (site / "depth_pro" / "network" / "vit.py").read_text() == "Y = 2\n"
+    assert (site / "other" / "network" / "vit.py").read_text() == "Y = 2\n"
     assert not (site / "src").exists() and not (site / "tests").exists()
 
 

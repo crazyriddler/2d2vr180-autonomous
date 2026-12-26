@@ -187,6 +187,9 @@ def test_views_without_the_person_are_told(tmp_path, networks):
     W.make(request(tmp_path, 33), torch.device("cpu"), None, torch)
     res = networks["results"][-1]
     assert not res["usable"] and res["report"]["good_views"] == 3
+    picture = pictures.read_picture(res["outputs"]["sheet"]).astype(int)            # those that cannot be trusted have a red frame
+    red = (picture[..., 0] > 180) & (picture[..., 1] < 90) & (picture[..., 2] < 90)
+    assert picture.shape[0] == 360 and picture.shape[1] == 6 * 198 and red[:3].mean() == pytest.approx(3 / 6, abs=0.02)
     assert [v["good"] for v in json.loads((tmp_path / "views.json").read_text())["views"]] == [True, False, False, True, False, True]
 
 

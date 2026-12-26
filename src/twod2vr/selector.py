@@ -1,79 +1,45 @@
-"""Pipeline selector: input analysis + hardware + installed runtimes/models +
-licence profile + user mode (auto / quality / fast) → backend choice.
+"""Which engine makes a job: what the user asked for (plans.engines), what the machine has and what is installed.
 
-Every rejected candidate is returned with its reason so the UI and
-run_report.json can explain the decision.
+Every engine that cannot be used is returned with its reasons, so that the window and run_report.json can explain them.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import plans
 from .backends import all_backends
 from .backends.base import Backend, BackendContext, JobInput
 from .hardware import HardwareReport
-
-MODES = ("auto", "quality", "fast")
-
-# Preference order per input kind and mode (first available wins). 2.0: one engine per kind.
-PREFERENCES: dict[str, dict[str, list[str]]] = {
-    "photo": {m: ["photo_locked"] for m in MODES},
-    "video": {m: ["splat_video"] for m in MODES},
-}
-FALLBACK: dict[str, str] = {}
 
 
 @dataclass
 class Selection:
     backend: Backend | None
     input_kind: str
-    effective_kind: str
-    mode: str
+    choices: dict
+    others: list[Backend] = field(default_factory=list)      # tried if the first one finds nobody in the photo
     rejected: list[dict] = field(default_factory=list)
-    notes: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)           # what the user should know about the choice
 
     def to_dict(self) -> dict:
-        return {"backend": self.backend.id if self.backend else None, "input_kind": self.input_kind,
-                "effective_kind": self.effective_kind, "mode": self.mode, "rejected": self.rejected,
-                "notes": self.notes}
+        return {"backend": self.backend.id if self.backend else None, "others": [b.id for b in self.others],
+                "input_kind": self.input_kind, "choices": self.choices, "rejected": self.rejected, "notes": self.notes}
 
 
-def input_kind(inp: JobInput) -> str:
-    return inp.kind if inp.kind != "video" or not inp.video_kind else f"video:{inp.video_kind}"
-
-
-def select(inp: JobInput, hw: HardwareReport | None, ctx: BackendContext, mode: str = "auto",
-           forced: str | None = None) -> Selection:
-    if mode not in MODES:
-        raise ValueError(f"mode must be one of {MODES}")
-    kind = input_kind(inp)
-    backends = {b.id: b for b in all_backends()}
-    options = {"mode": mode}
-    sel = Selection(None, kind, kind, mode)
-    if forced:
-        b = backends.get(forced)
-        if b is None:
-            sel.notes.append(f"unknown backend '{forced}'")
-            return sel
-        ok, reasons = b.can_run(inp, hw, ctx, options)
+def select(inp: JobInput, hw: HardwareReport | None, ctx: BackendContext, options: dict | None = None) -> Selection:
+    choices = plans.clean(options or {})
+    sel, ready = Selection(None, inp.kind, choices), []
+    backends, wanted = {b.id: b for b in all_backends()}, plans.engines(inp.kind, choices["coverage"], choices["subject"])
+    for b in (backends[i] for i in wanted):
+        ok, reasons = b.can_run(inp, hw, ctx, choices)
         if ok:
-            sel.backend = b
+            ready.append(b)
         else:
-            sel.rejected.append({"backend": b.id, "reasons": reasons})
-        return sel
-    for b in backends.values():  # evaluated research backends: always explain why not
-        if b.maturity == "unsupported" and kind in b.inputs:
-            sel.rejected.append({"backend": b.id, "reasons": [b.description]})
-    kinds = [kind] + ([FALLBACK[kind]] if kind in FALLBACK else [])
-    for k in kinds:
-        for bid in PREFERENCES.get(k, {}).get(mode, []):
-            b = backends[bid]
-            probe = JobInput(inp.path, k.split(":", 1)[0], inp.work_dir, inp.frames,
-                             k.split(":", 1)[1] if ":" in k else None, inp.fps, inp.analysis)
-            ok, reasons = b.can_run(probe, hw, ctx, options)
-            if ok:
-                sel.backend = b
-                sel.effective_kind = k
-                return sel
-            sel.rejected.append({"backend": bid, "reasons": reasons})
+            sel.rejected.append({"backend": b.id, "name": b.display_name, "reasons": reasons})
+    if ready:
+        sel.backend, sel.others = ready[0], ready[1:]
+        if ready[0].id != wanted[0]:
+            sel.notes.append(f"The engine for people is not ready ({'; '.join(sel.rejected[0]['reasons'])}), so the photo is made with the "
+                             "engine for objects, which knows little about people.")
     return sel

@@ -6,7 +6,8 @@ Request: {"output_dir", "rig": rig.json, "body": body.npz, "front_dir", "views_d
   "seed": 0, "allow_cpu": false}
 Result, photo: {"outputs": {"splats": person.npz, "around": around.jpg}, "camera", "count", "report"}
 Result, video: {"outputs": {"frames_dir": frames/, "meta": video_meta.json, "around"}, "frames", "count", "camera",
-  "quant", "fov_x", "report"}: frames/NNNNNN.bin (splv_codec) and NNNNNN.bin.json, as front_worker.py writes them.
+  "quant", "fov_x", "report"}: frames/NNNNNN.bin (splv_codec) and NNNNNN.bin.json, as front_worker.py writes them;
+  outputs.provenance: provenance.npy, one uint8 per splat (splat_io.py).
 The splats are in the frame of the filming camera, in the metres of the body model.
 """
 
@@ -231,8 +232,7 @@ def make(req, device, torch):
     w2c = torch.tensor(film["w2c"], dtype=torch.float32, device=device)
     if photo:
         s = tp.before_camera(person, 0, w2c[0])
-        s["provenance"] = torch.where(person.filmed < 0, splat_io.UNKNOWN, torch.where(
-            person.filmed > 0.5, splat_io.INFERRED, splat_io.GENERATIVE))
+        s["provenance"] = where_from(person, 0.5, torch)
         path = os.path.join(out, "person.npz")
         splat_io.save(path, s, camera, {"report": report})
         progress(1.0, "done")
@@ -272,6 +272,13 @@ class Reliefs:
             if self.keep:
                 self.files[camera, frame] = x
         return x
+
+
+def where_from(person, often, torch):
+    """Provenance of each splat: filmed (at least ``often`` of the time), drawn by the network, or only there to close a gap."""
+    import splat_io
+
+    return torch.where(person.filmed < 0, splat_io.UNKNOWN, torch.where(person.filmed > often, splat_io.INFERRED, splat_io.GENERATIVE))
 
 
 def draw(person, cam, frame, real, torch, most=1280, back=0.0):
@@ -318,7 +325,9 @@ def sheet(path, person, cameras, frame, torch, height=560):
 
 
 def save_clip(req, person, w2c, camera, film, around, common, n):
+    import numpy as np
     import splv_codec as codec
+    import torch
     from front_worker import FrameWriter
 
     import train_person as tp
@@ -338,7 +347,10 @@ def save_clip(req, person, w2c, camera, film, around, common, n):
     meta = os.path.join(req["output_dir"], "video_meta.json")
     with open(meta, "w", encoding="utf-8") as f:
         json.dump({"quant": quant, "camera": camera, "count": len(person), "fov_x": film["fov_x"]}, f, default=plain)
-    emit("result", outputs={"frames_dir": folder, "meta": meta, "around": around}, frames=n, quant=quant, fov_x=film["fov_x"], **common)
+    kinds = os.path.join(req["output_dir"], "provenance.npy")
+    np.save(kinds, where_from(person, 0.1, torch).cpu().numpy().astype(np.uint8))
+    emit("result", outputs={"frames_dir": folder, "meta": meta, "around": around, "provenance": kinds}, frames=n, quant=quant,
+         fov_x=film["fov_x"], **common)
 
 
 if __name__ == "__main__":
