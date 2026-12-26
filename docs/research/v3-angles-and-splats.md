@@ -140,7 +140,7 @@ There was no graphics card and no access to the model files during development. 
 | Movement of the skin | on the official MHR mesh: 0.2 mm of mean error |
 | Object's viewpoint | synthetic animal: within 1.5° and 3 cm |
 | Trainer | synthetic actor of 430–580 pixels, 200–300 steps: unseen views at 24–28 dB (photo) and 24–25 dB (video), and a surface within 5 mm. A best case: its clothes move exactly with the skin |
-| Drawing of the splats | the reserve renderer in PyTorch = gsplat's own reference, picture and gradients (`tests/upstream/test_gsplat_upstream.py`); the trainer's tests use it, so they see what the graphics card will |
+| Drawing of the splats | the reserve renderer in PyTorch = gsplat's own reference, picture and gradients. A person also learns through gsplat's own Python code, with only its CUDA kernels replaced by ones for the CPU (`tests/upstream/test_gsplat_upstream.py`) |
 | Installation | both runtimes on a clean Windows in CI, and the engines' tests inside them |
 
 **Not verified: any of the new networks with their real weights on the RTX 4080, their real quality, and the times**, which are

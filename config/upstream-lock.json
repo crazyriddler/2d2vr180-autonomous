@@ -180,7 +180,7 @@
       "windows": "prebuilt wheel 1.5.3+pt24cu124 (torch 2.4.1, Python 3.10) from https://docs.gsplat.studio/whl",
       "vram": "n/a",
       "entry_point": "workers/gs_render.py",
-      "gpu_smoke_test": "that wheel ran on the owner's RTX 4080 with 2.0.0-rc8; the reserve renderer gives the same pictures and gradients as its reference in PyTorch (tests/upstream/test_gsplat_upstream.py, tag v1.5.3)",
+      "gpu_smoke_test": "that wheel ran on the owner's RTX 4080 with 2.0.0-rc8; the reserve renderer gives the same pictures and gradients as its reference in PyTorch, and the trainer runs through its own Python code with kernels for the CPU (tests/upstream/test_gsplat_upstream.py, tag v1.5.3)",
       "integration": "person engine: training the splats; photos: correcting them against the photo; the views sheet"
     },
     {

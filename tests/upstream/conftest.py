@@ -7,7 +7,8 @@ commits they were run against.
     facebookresearch_dinov3/    facebookresearch/dinov3
     ant-research_4DAnyone/      ant-research/4DAnyone
     idol-sdk/                   speridlabs/idol-sdk (its test also needs tensordict, plyfile, transformers and diffusers)
-    gsplat/                     nerfstudio-project/gsplat, tag v1.5.3 (only its reference in PyTorch is used)
+    gsplat/                     nerfstudio-project/gsplat, tag v1.5.3 (needs jaxtyping and rich; its kernels for the graphics card are
+                                replaced by those of gsplat_kernels.py, the rest of its code runs as it is)
 """
 
 import os
