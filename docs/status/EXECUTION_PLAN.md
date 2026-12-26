@@ -1,5 +1,25 @@
 # Execution plan and status
 
+Legend: ✅ done and tested here · 🟡 made and tested with stand-ins, not yet with the real models on the RTX 4080 · ⬜ not started
+
+## 3.0 — photo and video from zero (2026-12-26)
+
+- ✅ Research of the methods of late 2026 and why these were chosen (`docs/research/v3-angles-and-splats.md`)
+- ✅ Four choices (coverage, subject, background, quality) in `plans.py`, with the time and memory each needs; new Create page
+- 🟡 **Front** engine: InfiniSplat's network (rewritten; checked against the original code) fed with MoGe-3's measured depth, people's shape
+  from Sapiens2, and for photos a fit against the picture; in video the depth is held steady within each shot
+- 🟡 **Person** engine: SAM 3D Body and MoGe-3 set the stage and the cameras; 4DAnyone draws the views in 16 GB; bad views are left out; the
+  splats are learned in 3D (photo) or carried by the body (video), and tied to the full-resolution picture. A photo is given to 4DAnyone as
+  a still clip: our own use of it, which nobody has published results of
+- 🟡 **Object** engine: Idol, with the camera of the photo found by drawing, then the fit
+- 🟡 The scene behind a 180°/360° subject: what the subject hid is filled softly and marked as unknown
+- ✅ Every splat says whether the picture shows it or an AI imagined it; the report adds it up
+- ✅ A subject alone starts upright, straight ahead and at its distance in the viewer and in VR (the engines hand over the vertical they
+  measured; without a floor the viewer cannot find it)
+- ✅ Old engines, their models and options removed; downloads of older versions can be deleted from Components
+- ✅ Both runtimes installed on a clean Windows by CI, and the engines' tests run inside them (no model weights, no graphics card)
+- ⬜ Owner's tests on the RTX 4080 and the headset
+
 ## 2.0 — the reform (2026-10-14): Real 3D photos and splat videos, VR180 removed
 
 - ✅ Rename 2D2VR180 → 2D2VR (package `twod2vr`, data folder migrated on first start, installer replaces 1.x)
@@ -33,8 +53,6 @@
 
 ## Earlier (1.x)
 
-
-Legend: ✅ done and tested here · 🟡 implemented, not verified on target hardware · ⛔ blocked · ⬜ not started
 
 ## Milestone 1 — diagnostics, skeleton, job system
 - ✅ `twod2vr180.hardware` (nvidia-smi probe, RAM, disk, FFmpeg) + `2d2vr180-cli doctor`

@@ -138,7 +138,8 @@ The player opens in **Google Chrome** or **Microsoft Edge** on this PC. It is se
 
 1. Connect your headset to the PC: **Quest Link** (cable), **Air Link**, **Virtual Desktop** or **SteamVR**.
 2. Press **ENTER VR** in the page. You start at the **ideal view**:
-   - where the camera stood (the only place where nothing is missing behind people and objects);
+   - where the camera stood (the only place where nothing is missing behind people and objects); a person or an object
+     on its own is straight ahead and upright, as far from you as it was from the camera;
    - level, facing what it photographed or filmed, at your own eye height;
    - one step back if the subject is closer than 0.9 m, which is uncomfortable in a headset.
 3. Controllers:
@@ -164,7 +165,7 @@ The player opens in **Google Chrome** or **Microsoft Edge** on this PC. It is se
 - **Data folder**: set the environment variable `TWOD2VR_HOME` before starting the app to use another drive.
 
 What the app makes is for **personal and research use**: MoGe-3, which measures every photo and video, does not allow commercial use, and
-neither do parts of 4DAnyone and Sapiens2. The Components page shows the licence of each model.
+neither does a part of 4DAnyone. The Components page shows the licence of each model.
 
 ## Command line
 

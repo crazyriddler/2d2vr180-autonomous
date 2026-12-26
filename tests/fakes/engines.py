@@ -155,7 +155,7 @@ def body(req):
     picture(made["check"], img)
     fov = float(np.degrees(2 * np.arctan(img.shape[1] / 2 / cam["fx"])))
     report = {"people": 2 if img.mean() > 200 else 1, "up_from": "the picture", "overlap": 0.9, "outlines_missed": 0, "travel_m": 0.0,
-              "source_yaw": 3.0, "framing": "full body", "lens": "EXIF"}
+              "source_yaw": 3.0, "framing": "full body", "lens": "EXIF", "up": [0.0, -0.96, 0.28], "centre": [0.6, 0.1, 1.2]}
     with open(made["rig"], "w", encoding="utf-8") as f:
         json.dump({"mode": req["mode"], "frames": len(pictures), "filmed": {"width": cam["width"], "height": cam["height"], "fov_x": fov},
                    "camera": cam, "plan": req["views"], "pictures": pictures}, f)
@@ -245,7 +245,7 @@ def thing(req):
     kinds = np.full(len(s["means"]), splat_io.GENERATIVE, np.uint8)
     kinds[::2] = splat_io.INFERRED
     outputs = {"splats": os.path.join(out, "object.npz"), "mask": os.path.join(out, "mask.png"), "around": os.path.join(out, "around.jpg")}
-    report = {"overlap": 0.93, "db": 24.0, "yaw": 0.0, "pitch": 5.0, "scale": 0.4, "cut_by": [], "height": 0.4,
+    report = {"overlap": 0.93, "db": 24.0, "yaw": 0.0, "pitch": 5.0, "scale": 0.4, "cut_by": [], "up": [0.0, -0.8, -0.6], "centre": [0.0, 0.0, 1.5],
               "fov_x": round(float(np.degrees(2 * np.arctan(img.shape[1] / 2 / cam["fx"]))), 2)}
     n = splat_io.save(outputs["splats"], dict(s, provenance=kinds), cam, report)
     picture(outputs["mask"], (where * 255).astype(np.uint8))

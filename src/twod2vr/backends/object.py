@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from .. import plans
 from .base import ANIMAL, NOVEL_VIEW_COMPLETION, OBJECT_CENTRIC, SINGLE_VIEW, BackendResult
-from .engine import RENDERER, Engine, Run
+from .engine import RENDERER, Engine, Run, in_front_of
 
 
 class ObjectBackend(Engine):
@@ -49,6 +49,8 @@ class ObjectBackend(Engine):
             joined, relief = run.scene({"mask": mask}, rep["fov_x"], r)
             splats, mask, behind = joined["outputs"]["splats"], None, joined["scene_scale"]
             run.keep("relief", relief)
+        else:
+            run.up, run.start = rep["up"], in_front_of(rep["centre"], rep["up"], 0)
         splats, fitted = run.fit(splats, p["fit"], mask)
         note = (f"{r['count']:,} splats of the object: the side that the photo shows (inferred) and the rest, imagined by an AI (generative)."
                 + (" The scene around is what the photo shows; what the object hid of it is a soft filling (unknown)." if behind else ""))

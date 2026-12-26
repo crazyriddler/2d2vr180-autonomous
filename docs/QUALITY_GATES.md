@@ -31,11 +31,12 @@ For each supported input:
 ## Gate D — novel views
 
 Render at:
-- source camera;
-- small horizontal offset;
-- ±15°;
-- ±30°;
-- ±45° when supported.
+- the picture's own camera;
+- a small move of the head to each side and up;
+- ±15° around the subject;
+- 180°: from both sides (±90°); 360°: the whole circle.
+
+Look for: a face that is still the same person, edges without floating splats, no double limbs, the back joined to the front.
 
 Record failures.
 

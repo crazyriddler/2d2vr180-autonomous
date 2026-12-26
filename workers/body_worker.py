@@ -277,7 +277,8 @@ def make(req, device, torch):
     check_picture(os.path.join(out, "body.jpg"), pictures[k], {"points": points[k], "surface": surface[k]}, K, faces, masks[k])
     report.update(people=most, up_from=up_from, up_share=round(share, 3), overlap=round(float(np.median(fits)), 3),
                   outlines_missed=missed, travel_m=round(stage.travel, 2), source_yaw=round(source_yaw, 1),
-                  framing=framing["input_framing"]["label"], lens=note)
+                  framing=framing["input_framing"]["label"], lens=note, up=stage.R[1].round(5).tolist(),
+                  centre=surface.mean((0, 1)).round(4).tolist())
     rig = {
         "mode": req["mode"], "frames": n, "fps": fps, "body_height": estimate_body_height(on_stage, bw.names()),
         "filmed": {"width": w, "height": h, "fov_x": fov, "K": K.tolist(), "w2c": [stage.camera(i).tolist() for i in range(n)]},

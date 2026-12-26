@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +23,22 @@ SCRIPTS = {"front": "front_worker.py", "body": "body_worker.py", "views": "views
            "object": "object_worker.py", "scene": "front_worker.py", "join": "join_worker.py", "fit": "fit_worker.py",
            "sheet": "render_worker.py"}
 IN_RENDERER = ("learn", "fit")                              # these need gsplat; the others run in the main engine
+
+
+def in_front_of(centre, up, steepest: float) -> np.ndarray:
+    """Where the viewers start with a subject that has nothing around it (camera to world, in the frame of the picture's
+    camera): upright, turned to its middle and as far as the picture was taken; from the same place too, unless that is
+    more than ``steepest`` degrees above or below it."""
+    c, u = np.asarray(centre, np.float64), np.asarray(up, np.float64) / np.linalg.norm(up)
+    far, ahead = np.linalg.norm(c), c - (c @ u) * u
+    e = np.clip(np.arctan2(-(c @ u), np.linalg.norm(ahead)), -np.radians(steepest), np.radians(steepest))
+    if np.linalg.norm(ahead) < 0.1 * far:                   # seen from right above: what is at the top of the picture is ahead
+        ahead = u[1] * u - [0, 1, 0]
+    ahead = ahead / np.linalg.norm(ahead)
+    c2w = np.eye(4)
+    c2w[:3, :3] = np.stack([np.cross(ahead, u), -u, ahead], 1)
+    c2w[:3, 3] = c - far * (np.cos(e) * ahead - np.sin(e) * u)
+    return c2w
 
 
 def installed(ctx: BackendContext, mid: str) -> bool:
@@ -112,6 +129,8 @@ class Run:
         self.warnings: list[str] = []
         self.files: dict[str, str] = {}
         self.stages: list[dict] = []
+        self.up: list[float] | None = None                  # the vertical, if an engine measured it
+        self.start: np.ndarray | None = None                # where the viewers start, if not where the picture was taken
         plan = plans.stages(engine.engine, inp.kind, options, self.n)
         self.part, total, at = {}, sum(s for _, s in plan), 0.0
         for name, secs in plan:
@@ -220,12 +239,15 @@ class Run:
         scene = splv.load_splats(Path(splats))
         if len(scene) == 0:
             raise BackendError("No splats came out.", code="empty_output")
+        scene.up = self.up
+        if self.start is not None:
+            scene.cameras.insert(0, replace(scene.cameras[0], c2w=self.start))
         ply = write_gaussian_ply(scene, self.exported / "scene.ply", include_provenance=True)
         splat = write_splat(scene, self.exported / "scene.splat")
         if sheet:
             self.sheet(ply, scene)
         self.tell(1.0, "done")
-        return {"scene_ply": ply, "splat": splat, "cameras": [scene.cameras[0].to_dict()], "count": len(scene)}
+        return {"scene_ply": ply, "splat": splat, "cameras": [c.to_dict() for c in scene.cameras], "count": len(scene)}
 
     def sheet(self, ply: Path, scene) -> None:
         """views_sheet.png: the splats from a few places."""
@@ -256,7 +278,7 @@ class Run:
                 self.tell(lo + (hi - lo) * (i + 1) / self.n, "writing the splat video")
 
         header = {"fps": self.fps(), "count": int(r["count"]), "keyframe_interval": self.key_every(), "quant": r["quant"], "camera": r["camera"],
-                  "app": "2D2VR", "source": Path(self.inp.path).name, "start_s": self.options.get("video_start_s", 0.0), **notes}
+                  "up": self.up, "start": None if self.start is None else self.start.tolist(), "app": "2D2VR", "source": Path(self.inp.path).name, "start_s": self.options.get("video_start_s", 0.0), **notes}
         path = self.exported / "scene.splv"
         splv.codec().write_file(path, header, chunks(), audio=audio, audio_mime=mime)
         first = splv.frame_scene(splv.open_reader(path), 0)
@@ -271,7 +293,7 @@ class Run:
             self.warnings.append("The video has no sound (or it could not be read); the splat video is silent.")
         self.files["splv"] = str(path)
         self.tell(1.0, "done")
-        return {"scene_ply": ply, "splat": splat, "cameras": [r["camera"]], "count": int(r["count"]), "splv": path, "audio": audio is not None}
+        return {"scene_ply": ply, "splat": splat, "cameras": [c.to_dict() for c in first.cameras], "count": int(r["count"]), "splv": path, "audio": audio is not None}
 
     def result(self, saved: dict, note: str, **extra) -> BackendResult:
         video = {} if self.photo else {"splv": str(saved["splv"]), "frames": self.n, "fps": self.fps(), "splats_per_frame": saved["count"],

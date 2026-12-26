@@ -1,5 +1,7 @@
 # One photo → the best possible Gaussian splat (research and plan, Oct 2026)
 
+> **History.** Research for version 1.0 (October 2026). The current one is [v3-angles-and-splats.md](v3-angles-and-splats.md).
+
 ## What the owner's tests showed (RTX 4080 16 GB, 32 GB RAM)
 
 | Approach | Result |

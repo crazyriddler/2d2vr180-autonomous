@@ -128,6 +128,9 @@ def test_a_photo_becomes_an_object(tmp_path, monkeypatch):
     ok = (cover.numpy() > 0.9) & (a > 230)
     assert matte.overlap(cover.numpy() > 0.5, a > 127) > 0.93
     assert np.abs((depth / cover).numpy()[ok] - metres[ok]).mean() < 0.03 and r["report"]["scale"] == pytest.approx(unit, abs=0.03)
+    up = np.array(r["report"]["up"])                                 # its own vertical and its middle, for the viewers
+    assert np.degrees(np.arccos(np.clip(up @ R[:, 2].numpy(), -1, 1))) < 1.5
+    assert np.allclose(r["report"]["centre"], (b["means"].max(0) + b["means"].min(0)) / 2, atol=0.05)
     # what the photo shows, and what was imagined
     towards = -(torch.from_numpy(b["means"]) - 0).numpy()
     kinds = b["provenance"]

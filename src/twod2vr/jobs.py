@@ -429,7 +429,7 @@ class JobRunner:
 
         if not scene.cameras or not inp.frames:
             return {"source_view": "skipped (no reference camera)"}
-        cam = scene.cameras[0]
+        cam = scene.cameras[-1]             # the picture's own; the first one is where the viewers start
         if len(scene) > 1_500_000:          # a sample is enough for this check
             idx = np.sort(np.random.default_rng(0).choice(len(scene), 1_500_000, replace=False))
             sub = scene.subset(idx)

@@ -1,156 +1,95 @@
 {
- "updated": "2026-10-14",
- "evidence_environment": "Linux x86_64 container, 4 CPU, no GPU; network limited to GitHub git + PyPI (Hugging Face, Apple CDN, download.pytorch.org blocked)",
- "gates": [
-  {
-   "id": "A-clean-windows-install",
-   "mandatory": true,
-   "status": "partial",
-   "evidence": "CI https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/36345572713: Inno Setup installer built on windows-latest, silent per-user install (no admin), installed CLI runs with Python/Git removed from PATH, 7/7 acceptance checks, clean uninstall (scripts/install-test.ps1). Still required: a clean Windows 11 VM and the GUI launched interactively.",
-   "waived_for_rc": true,
-   "waiver": "Waived for release candidates by the project owner (2026-09-27): RTX 4080 / clean-machine testing is done by the owner on the RC."
-  },
-  {
-   "id": "A-windows-build-and-tests",
-   "mandatory": true,
-   "status": "pass",
-   "evidence": "CI https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/36345572713: pytest 50/50 on Windows, PyInstaller build, frozen-exe acceptance 7/7, ZIP 116 MB + setup.exe 74 MB, checksums + release manifest."
-  },
-  {
-   "id": "B-rtx4080-detected",
-   "mandatory": true,
-   "status": "not_run",
-   "evidence": "nvidia-smi parser unit-tested with an RTX 4080 line; needs a real RTX 4080.",
-   "waived_for_rc": true,
-   "waiver": "Waived for release candidates by the project owner (2026-09-27): RTX 4080 / clean-machine testing is done by the owner on the RC."
-  },
-  {
-   "id": "B-runtime-install-photo-cu128",
-   "mandatory": true,
-   "status": "pass",
-   "evidence": "Windows CI (runs 36347569733, 36348165737): the packaged CLI installed photo-cu128 with bundled uv (torch 2.8.0+cu128, MoGe, SHARP, transformers; import smoke OK) and recon3d-cu124 (torch 2.4.1+cu124, gsplat 1.5.3+pt24cu124 prebuilt, VGGT, recon3d; import smoke OK)."
-  },
-  {
-   "id": "C-photo-inference-gpu",
-   "mandatory": true,
-   "status": "not_run",
-   "evidence": "Real models run end-to-end on Windows CPU in CI (see integration_cpu); GPU execution not yet run.",
-   "waived_for_rc": true,
-   "waiver": "Waived for release candidates by the project owner (2026-09-27): RTX 4080 / clean-machine testing is done by the owner on the RC."
-  },
-  {
-   "id": "C-pipeline-plumbing",
-   "mandatory": true,
-   "status": "pass",
-   "evidence": "tests/integration/test_jobs.py: Real 3D photo (lens, MoGe-3, SHARP with depth, fill, people model, IPD), splat video (frames, fps/length/start, sound, keyframes, OOM resume with lighter settings, cancel, low disk), missing model, no GPU, corrupted input (test-only fake workers)."
-  },
-  {
-   "id": "C-video-inference-gpu",
-   "mandatory": false,
-   "status": "not_run",
-   "evidence": "workers/video_splat_worker.py exercised with stand-in MoGe/SHARP (calibration, depth stabilisation within 0.1 % under 3 % per-frame wobble, keyframes, resume); real models need the RTX 4080."
-  },
-  {
-   "id": "D-novel-views",
-   "mandatory": false,
-   "status": "not_run",
-   "evidence": "2.0.0-rc9: the AI fill of what a photo hides was removed at the owner's request; no novel-view generation."
-  },
-  {
-   "id": "E-splat-video-playback",
-   "mandatory": true,
-   "status": "pass",
-   "evidence": "tests/integration/test_player.py (Chromium, SwiftShader WebGL2): .splat still and .splv splat video load without errors, play in order at the video's speed with Opus sound as the clock, seek, size buttons/keys, HTTP range streaming. tests/integration/test_gui.py: the app's viewer plays a .splv (offscreen CPU preview and Mesa OpenGL under Xvfb)."
-  },
-  {
-   "id": "E-headset-playback",
-   "mandatory": false,
-   "status": "not_run",
-   "evidence": "WebXR player on a PC-connected headset (Quest Link / SteamVR): controller buttons (A/X smaller, B/Y bigger, stick click reset, trigger play/pause) need the owner's headset."
-  },
-  {
-   "id": "F-generated-content-honesty",
-   "mandatory": true,
-   "status": "pass",
-   "evidence": "Per-splat provenance (INFERRED from the photo/frames), coverage in run_report.json; nothing is AI-generated (the AI fill was removed in 2.0.0-rc9)."
-  },
-  {
-   "id": "G-licensing",
-   "mandatory": true,
-   "status": "pass",
-   "evidence": "Model-card licences read from Hugging Face by the Windows integration job: MoGe-2 ViT-S/L normal = MIT, Depth-Anything-V2-Small = Apache-2.0; SHARP (Apple research) and VGGT-1B (non-commercial) are gated behind the personal/research licence profile and never bundled; FFmpeg GPLv3 source offer in THIRD_PARTY_NOTICES.md."
-  },
-  {
-   "id": "H-reproducibility",
-   "mandatory": true,
-   "status": "pass",
-   "evidence": "Upstream commits pinned; runtimes install exact Windows locks (config/locks/*.txt) with --no-deps; HF model revisions + SHA256 + sizes pinned; bundled tools SHA256-pinned; release-manifest.json records all."
-  },
-  {
-   "id": "I-recovery",
-   "mandatory": true,
-   "status": "pass",
-   "evidence": "Interrupted/resumed download, corrupted model, pinned-hash mismatch, missing model, low disk (model manager), no GPU, invalid media, cancelled job: automated tests + scripts/acceptance.py."
-  }
- ],
- "integration_cpu": {
-  "environment": "GitHub windows-latest (no GPU); packaged 2d2vr180-cli.exe; runtimes installed by bundled uv; models downloaded by the model manager with pinned SHA256 verified",
-  "run": "https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/36349383730",
-  "input": "NASA astronaut photo (public domain, via scikit-image) and a synthetic fixed-camera video with a moving object",
-  "results": {
-   "depth_anything_v2 photo": {
-    "status": "succeeded",
-    "gaussians": 251515,
-    "source_view_psnr_db": 24.01,
-    "time_s": 17
-   },
-   "moge_rgbd photo (fast)": {
-    "status": "succeeded",
-    "gaussians": 254473,
-    "source_view_psnr_db": 23.61,
-    "time_s": 21
-   },
-   "sharp photo": {
-    "status": "succeeded",
-    "gaussians": 1179648,
-    "source_view_psnr_db": 27.9,
-    "time_s": 317
-   },
-   "auto photo, commercial profile": {
-    "status": "succeeded",
-    "backend": "depth_anything_v2"
-   },
-   "fixed-camera video, per-frame VR180 video": {
-    "status": "succeeded",
-    "backend": "moge_rgbd",
-    "source_view_psnr_db": 22.12,
-    "time_s": 340
-   }
-  },
-  "video_runtime": "recon3d-cu124 installed + imports OK (training needs CUDA: not run)",
-  "rc5_multiview_runtime": {
-   "run": "https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/37043788783",
-   "result": "pass: runtime installed with bundled uv on windows-latest; VGGT-1B and MoGe-2 ViT-L downloaded through the model manager (pinned SHA256); multi-view worker pose stage on CPU: 3 views, 393k init points, metric scale factor 1.40, camera yaw 0 / 0.78 / 1.62 deg (correct direction). gsplat training needs CUDA: not run."
-  },
-  "rc5_generative_runtime": {
-   "run": "https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/37043788783",
-   "result": "pass: runtime installed (stable-virtual-camera package copied from the pinned commit archive after its packaging bug was found by the first run); LaMa downloaded and run on CPU (hole filled with plausible content); seva modules import and trajectories build. Stable Virtual Camera weights are gated (need a user token): generation not run."
-  },
-  "rc5_photo_runtime": {
-   "run": "https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/37043788783",
-   "result": "pass: photo runtime install, model downloads and all real CPU photo/fixed-camera-video runs (incl. gravity levelling and the LaMa fallback path) succeeded on windows-latest."
-  }
- },
- "rtx4080_reports": [
-  {
-   "version": "1.0.0-rc6",
-   "finding": "generative 3D (Fast) reserved 18.3/16 GB, Windows shared-memory spill, 53 s per diffusion step",
-   "fix": "rc7: VRAM cap + retry, CLIP on CPU, pixel budget"
-  },
-  {
-   "version": "1.0.0-rc7",
-   "finding": "CPU CLIP moved back to GPU by seva.eval.load_model -> device mismatch error",
-   "fix": "rc8: conditioner ignores .to(); seva low-VRAM mode"
-  }
- ]
+  "updated": "2026-12-26",
+  "version": "3.0.0-rc1",
+  "evidence_environment": "GitHub Actions (windows-latest and ubuntu, no graphics card) and a Linux container without one. No model weights were run: the engines are tested with small random networks, stand-ins and synthetic scenes.",
+  "gates": [
+    {
+      "id": "A-clean-windows-install",
+      "mandatory": true,
+      "status": "partial",
+      "evidence": "CI https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/51885687819: installer built on windows-latest, silent per-user install (no admin), the installed program runs with Python and Git removed from PATH, 8/8 acceptance checks, clean uninstall. Still required: a clean Windows 11 and the window opened by a person.",
+      "waived_for_rc": true,
+      "waiver": "Waived for release candidates by the project owner (2026-09-27): RTX 4080 / clean-machine testing is done by the owner on the RC."
+    },
+    {
+      "id": "A-windows-build-and-tests",
+      "mandatory": true,
+      "status": "pass",
+      "evidence": "CI https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/51885687819: 164 tests passed on Windows, PyInstaller build, 8/8 acceptance checks on the packaged program, ZIP 120 MB and setup 77 MB, checksums and release manifest."
+    },
+    {
+      "id": "B-rtx4080-detected",
+      "mandatory": true,
+      "status": "pass",
+      "evidence": "Detected on the owner's computer by 2.0.0-rc7 (RTX 4080, 16376 MiB, driver 617.14); the detection has not changed since."
+    },
+    {
+      "id": "B-runtime-install",
+      "mandatory": true,
+      "status": "pass",
+      "evidence": "CI https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/51885687819: the packaged program installed photo-cu128 and render-cu124 on a clean Windows with the bundled uv, and the engines' tests passed inside them (158, none skipped)."
+    },
+    {
+      "id": "C-inference-gpu",
+      "mandatory": true,
+      "status": "not_run",
+      "evidence": "No engine of 3.0 has run with its real models or on a graphics card yet.",
+      "waived_for_rc": true,
+      "waiver": "Waived for release candidates by the project owner (2026-09-27): RTX 4080 / clean-machine testing is done by the owner on the RC."
+    },
+    {
+      "id": "C-pipeline-plumbing",
+      "mandatory": true,
+      "status": "pass",
+      "evidence": "tests/integration/test_jobs.py with stand-in workers whose requests and results are checked against the real workers' code: the three engines with photo and video, their lighter retries, the scene behind, wrong or missing models, no graphics card, unreadable files, cancelling, little disk."
+    },
+    {
+      "id": "C-networks",
+      "mandatory": true,
+      "status": "pass",
+      "evidence": "tests/upstream: InfiniSplat and Idol, rewritten for the app, give the same numbers as the original code with the same random weights. tests/engines: every tensor in the lists of the published files (tests/data/checkpoints.json.gz) has its place in the networks."
+    },
+    {
+      "id": "D-novel-views",
+      "mandatory": false,
+      "status": "not_run",
+      "evidence": "Learned from views of a synthetic person drawn by known cameras, cameras that were kept apart are matched at 19-20.5 dB (photo) and 21.4-23.3 dB (video, whose clothes follow the skin exactly: the best case). With 4DAnyone's and Idol's real views: the owner's tests."
+    },
+    {
+      "id": "E-splat-video-playback",
+      "mandatory": true,
+      "status": "pass",
+      "evidence": "tests/integration/test_player.py (Chromium) and test_gui.py: .splat and .splv open without errors, play in order at the video's speed with the sound as the clock, seek, size buttons. The player and the app's viewer have not changed in 3.0."
+    },
+    {
+      "id": "E-headset-playback",
+      "mandatory": false,
+      "status": "partial",
+      "evidence": "The owner looked at photos and splat videos with their headset in 2.0 and used the size buttons; the player has not changed since rc10. Not confirmed yet: the ideal view and its stick click (rc10)."
+    },
+    {
+      "id": "F-generated-content-honesty",
+      "mandatory": true,
+      "status": "pass",
+      "evidence": "Every splat carries where it comes from (inferred: the picture shows it; generative: imagined by a model; unknown: a continuation of what is around it), kept in the exported files, added up in run_report.json and shown in the app. Nothing is called observed."
+    },
+    {
+      "id": "G-licensing",
+      "mandatory": true,
+      "status": "pass",
+      "evidence": "No model is inside the packages; each licence is shown before its download. THIRD_PARTY_NOTICES.md and the licences in workers/ cover the code that the app carries. For personal and research use: MoGe-3 and one part of 4DAnyone forbid commercial use."
+    },
+    {
+      "id": "H-reproducibility",
+      "mandatory": true,
+      "status": "pass",
+      "evidence": "Upstream commits, runtime locks, model revisions, sizes and SHA256 are pinned; CI https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/51883580761 found every file still offered with the same size and hash."
+    },
+    {
+      "id": "I-recovery",
+      "mandatory": true,
+      "status": "pass",
+      "evidence": "Interrupted and resumed download, corrupted model, wrong hash, missing model, little disk, no graphics card, invalid media, cancelled job: automated tests and scripts/acceptance.py."
+    }
+  ]
 }

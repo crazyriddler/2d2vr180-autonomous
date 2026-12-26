@@ -434,7 +434,8 @@ def crowd(x, cell):
 @torch.no_grad()
 def tidy(person, cameras, pictures, frames):
     """Takes away what only shows as dirt from new places: splats that do nothing, needles, specks on their own and what
-    sticks out of the outlines. → how many of each."""
+    sticks out of the outlines. → how many of each. These checks and most of their limits are those of clean.py in
+    ComfyUI-SplatKit (MIT License, Copyright (c) 2026 mickmumpitz)."""
     o = torch.stack([person.opacity(f) for f in frames]).amax(0)
     size = person.splats["size"].exp().sort(1).values
     faint = o < 0.02

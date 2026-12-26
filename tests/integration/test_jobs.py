@@ -131,6 +131,12 @@ def test_a_person_from_a_photo_180(ctx, rtx4080, photo):
     for k in ("around", "views", "body"):
         assert Path(out[k]).exists()
     assert "views_sheet" not in out and rep["validation"]["source_view"] == "ok"        # only the subject: compared where it is
+    # alone, it is looked at upright and straight ahead; the photo's own place is kept too
+    sc = load_scene(Path(out["scene_ply"]))
+    start, taken = (c.c2w for c in sc.cameras)
+    assert sc.up == [0.0, -0.96, 0.28] and np.allclose(-start[:3, 1], sc.up) and np.allclose(taken, np.eye(4))
+    ahead = start[:3, :3].T @ (np.array([0.6, 0.1, 1.2]) - start[:3, 3])
+    assert abs(ahead[0]) < 1e-9 and np.isclose(np.linalg.norm(ahead), np.linalg.norm([0.6, 0.1, 1.2]))
     assert "imagined" not in rep["coverage"]["note"] and "generative" in rep["coverage"]["note"]
     assert "180°, Standard quality, only the subject" in (job.dir / "export" / "README.txt").read_text(encoding="utf-8")
     prog = [e["value"] for e in events if e["event"] == "progress"]
@@ -150,6 +156,7 @@ def test_a_person_in_their_scene(ctx, rtx4080, photo):
     ex, sc = rep["backend"]["extra"], load_scene(Path(rep["outputs"]["scene_ply"]))
     assert ex["scene_scale"] == pytest.approx(1.2, rel=0.35)            # the person at 1.2 m where the depth map says 1 m
     assert len(sc) > 160 * 120 and set(np.unique(sc.provenance)) == {1, 2, 3}
+    assert sc.up == [0.0, -0.96, 0.28] and len(sc.cameras) == 1 and np.allclose(sc.cameras[0].c2w, np.eye(4))     # seen as it was taken
     assert Path(rep["outputs"]["views_sheet"]).exists() and "soft filling" in rep["coverage"]["note"]
 
 
@@ -200,6 +207,8 @@ def test_a_photo_without_people_goes_to_the_engine_for_objects(ctx, rtx4080, tmp
                     "octree_path": "decoder.safetensors", "splats_path": "decoder_gs.safetensors", "dino_path": "dino_v3_vit_h.safetensors",
                     "vae_path": "flux2-vae.safetensors"}
     assert rep["coverage"]["by_splat"]["generative"] == pytest.approx(0.5, abs=0.01)
+    sc = load_scene(Path(rep["outputs"]["scene_ply"]))                 # upright, from its own height
+    assert sc.up == [0.0, -0.8, -0.6] and np.allclose(sc.cameras[0].c2w[:3, :3].T @ ([0, 0, 1.5] - sc.cameras[0].c2w[:3, 3]), [0, 0, 1.5])
     # asked for a person: it says so instead
     job, rep, _ = run_job(ctx, rtx4080, p, coverage="full", subject="person")
     assert rep["status"] == "failed" and rep["error"]["code"] == "no_person"
@@ -215,6 +224,8 @@ def test_an_object_in_its_scene(ctx, rtx4080, photo):
     assert stages(rep) == ["object", "scene", "join", "fit"]
     r = request(job, "front")
     assert r["without"]["mask"].endswith("mask.png") and r["fov_x"] and request(job, "fit")["mask"] is None
+    sc = load_scene(Path(rep["outputs"]["scene_ply"]))
+    assert sc.up is None and len(sc.cameras) == 1                       # its floor and walls tell what is level
     assert (request(job, "object")["tries"], request(job, "object")["splats"]) == (3, 1_048_576) and rep["backend"]["extra"]["scene_scale"] == pytest.approx(1.5, rel=0.35)
 
 
@@ -285,7 +296,7 @@ def test_video_options_choose_the_part_of_the_video(ctx, rtx4080, videos):
 
 def test_a_person_from_a_video(ctx, rtx4080, tmp_path):
     """At most 121 frames, at the video's own rate; every frame has the same splats, whose origin is in the first frame."""
-    from twod2vr.splv import open_reader
+    from twod2vr.splv import frame_scene, open_reader
 
     clip = video_with_sound(tmp_path, seconds=10.0)
     job, rep, _ = run_job(ctx, rtx4080, clip, coverage="full", quality="preview", video_fps=5, video_start_s=0.5)
@@ -294,6 +305,9 @@ def test_a_person_from_a_video(ctx, rtx4080, tmp_path):
     assert "always use the video's own rate" in log_of(job) and stages(rep) == ["body", "views", "learn"]
     assert request(job, "views")["clip"] == 121 and request(job, "train")["keyframe_interval"] == 15
     r, sc = open_reader(rep["outputs"]["splv"]), load_scene(Path(rep["outputs"]["scene_ply"]))
+    assert r.header["up"] == sc.up == [0.0, -0.96, 0.28] and np.allclose(r.header["start"], sc.cameras[0].c2w) and len(sc.cameras) == 2
+    first = frame_scene(r, 60)                                          # what the app's viewer and the VR player are given
+    assert first.up == sc.up and np.allclose(first.cameras[0].c2w, sc.cameras[0].c2w) and np.allclose(first.cameras[1].c2w, np.eye(4))
     assert r.frames == 121 and r.count == len(sc) and rep["coverage"]["by_splat"]["generative"] == pytest.approx(0.5, abs=0.01)
     clean_after(job)
 

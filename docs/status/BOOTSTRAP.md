@@ -1,5 +1,7 @@
 # Bootstrap Status — first autonomous pass
 
+> **History.** The first day of the project (1.0). Where it stands now: [EXECUTION_PLAN.md](EXECUTION_PLAN.md).
+
 ## Date
 2026-09-27
 

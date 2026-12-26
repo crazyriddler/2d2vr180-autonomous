@@ -83,10 +83,9 @@ class WelcomeDialog(QDialog):
         body = QLabel(
             f"<p>{gpu}</p><p>Turn photos into 3D splats and videos into splat videos that you can look at in VR: from the front, 180° "
             "around a person, or from every side. All of it is made on this computer; nothing you use ever leaves it.</p>"
-            "<p>Before the first run, two engines (about 9 GB) and the AI models (about 40 GB) are downloaded from their original "
-            "publishers: plan for some 60 GB of free disk space. If you do not want all of it, press <i>Later</i> and choose on the Create "
-            "page what you want to make: it offers to install only what that needs. You will see each model's licence before it is "
-            "downloaded.</p>")
+            "<p>Before the first run, two engines (about 9 GB) and the AI models (about 40 GB) are downloaded: plan for some 60 GB of free "
+            "disk space. If you do not want all of it, press <i>Later</i> and choose on the Create page what you want to make: it offers "
+            "to install only what that needs. You will see where each model comes from, and its licence, before it is downloaded.</p>")
         body.setWordWrap(True)
         body.setTextFormat(Qt.RichText)
         v.addWidget(body)

@@ -309,8 +309,6 @@ class Flux2VAEEncoder(nn.Module):
         bn_std = torch.sqrt(self.bn.running_var.view(1, -1, 1, 1) + self.bn.eps).to(latents.device, latents.dtype)
         return ((latents - bn_mean) / bn_std).to(torch.float32).flatten(2).transpose(1, 2).contiguous()
 
-        return rgba
-
 
 # ---------------------------------------------------------------------------
 # BiRefNet background removal (Swin-L + ASPP-deformable decoder)

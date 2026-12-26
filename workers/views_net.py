@@ -1,7 +1,8 @@
 """4DAnyone on a home graphics card: from one video of a person, synchronised videos from cameras placed around them.
 
 The network, its weights and its arithmetic are the ones its authors released (github.com/ant-research/4DAnyone,
-Apache-2.0; the pinned package ``fdanyone`` supplies the modules). What changes is how the work is laid out. Upstream
+Copyright 2026 4DAnyone authors, Apache License 2.0, whose text is in workers/LICENSE-idol.txt; the pinned package
+``fdanyone`` supplies the modules). What changes is how the work is laid out. Upstream
 keeps the whole network (12.3 GB) and full-size copies of eight videos' worth of tokens on the card and needs 24 GB.
 Here:
 - blocks that do not fit wait in system RAM and are copied in when their turn comes (a copy is about 1 % of the time

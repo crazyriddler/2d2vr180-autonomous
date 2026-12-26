@@ -1,5 +1,7 @@
 # From rc19 to the most precise splat from one photo (research, October 2026)
 
+> **History.** Research for version 1.0 (October 2026). The current one is [v3-angles-and-splats.md](v3-angles-and-splats.md).
+
 Target machine: RTX 4080 16 GB, 32 GB RAM, Windows 11. Everything runs locally; licences do not limit the
 choice (personal use), but every model must run on this machine.
 

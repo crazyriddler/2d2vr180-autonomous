@@ -130,6 +130,8 @@ def test_a_photo_becomes_a_stage_with_cameras(tmp_path, world):
     assert np.allclose(people.move(np.array(rig["filmed"]["w2c"][0]), body["points"][0]), w.points[0], atol=1e-5)
     assert rig["report"]["up_from"] == "floors and walls" and rig["source_yaw"] == pytest.approx(30, abs=1.5)
     assert body["surface"][..., 1].min() == pytest.approx(0, abs=1e-5)
+    R, at = np.array(rig["filmed"]["w2c"][0])[:3, :3], w.points[0].mean(0)              # what is level, and where they are, for the viewers
+    assert np.allclose(rig["report"]["up"], R @ [0, 1, 0], atol=1e-4) and np.linalg.norm(np.array(rig["report"]["centre"]) - at) < 0.35
     assert rig["scene_scale"] == pytest.approx(1.08, abs=0.05) and rig["report"]["overlap"] > 0.9
     assert len(rig["targets"]) == 6 and rig["proposals"] == [] and rig["report"]["people"] == 1
     # the high-resolution cut-out and its lens: the head is where the body says

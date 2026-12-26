@@ -99,7 +99,7 @@ Defined in `workers/splv_codec.py` (numpy + zlib only, shared by the workers and
 decodes the same layout):
 
 - `b"SPLV"`, version, a JSON header (fps, frames, splats per frame, quantization ranges, the filming camera,
-  the frame index with keyframe flags, the audio track), then the data.
+  the vertical and the starting place if they were measured, the frame index with keyframe flags, the audio track), then the data.
 - Every frame has the same K splats in the same order: in Front a fixed grid of points of the picture, for a person
   the same splats carried by the body. So an order sorted for one frame is valid for the next, and still parts of the
   scene are identical across frames.
@@ -118,6 +118,10 @@ decodes the same layout):
   passed to the player as `subj` with the levelling transform (`q`, `p`) and the orbit target (`t`).
 - `player.js idealEye()`: the camera's place (the origin of the levelled scene), stepped back along its axis
   when the subject is nearer than 0.9 m at the current size.
+- Level is found in the splats (`align.estimate_up`: floors and walls). A subject alone has neither, so its engine hands over what it
+  measured: `up` in the scene's metadata or the .splv header, and a first camera (`cameras[0]`, `start`) that looks straight at the
+  subject from as far as the picture was taken, at most 10° above or below a person and level with an object. The picture's own camera is
+  always the last one.
 - `recenter(head, forward)`: puts that eye at the head's current position in the `local` reference space and
   turns the scene so the camera's heading is where the head looks (level). It runs on entering VR and on any
   thumbstick click; the A/B size is kept (A + B resets it).

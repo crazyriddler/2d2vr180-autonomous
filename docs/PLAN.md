@@ -1,4 +1,38 @@
-# Master Engineering Plan
+# Master plan
+
+Where the project goes. What is done and what is not: [status/EXECUTION_PLAN.md](status/EXECUTION_PLAN.md). Why these methods and not
+others: [research/v3-angles-and-splats.md](research/v3-angles-and-splats.md).
+
+## 3.0 — photo and video from zero (December 2026)
+
+The owner asked for both modes to be made again from nothing, with the choice of how much is reconstructed: seen from the front only,
+half a turn, or all around. What stays: the application, its viewer and the VR player.
+
+1. **Front**, for anything: each pixel becomes splats at a depth that was measured, not guessed by the splat network.
+2. **A person, 180° or 360°**: a model draws what synchronized cameras around them would have seen, from places that are known beforehand;
+   the splats are learned from those views and tied to the original picture. For video too, 4-5 seconds at a time.
+3. **An object or animal, 360°**: a 3D model imagined from the photo, put where the photo was taken from, and corrected against it.
+4. Everything within 16 GB of graphics memory and 32 GB of RAM, one network at a time, with a lighter retry when memory runs out.
+
+### Next, in this order
+
+1. The owner's tests on the RTX 4080: the times, the memory and, above all, how it looks. Nothing of 3.0 has run there yet.
+2. Tune with those results: the weight of the drawn views against the photo, the number of splats, the steps of each quality.
+3. Ideas to consider if they are worth it:
+   - a cheap "front arc" for people (6 views at ±30°, about 4 minutes), between Front and 180°;
+   - at Maximum, a second set of views close to the head and upper body;
+   - people longer than 121 frames, in overlapping pieces.
+
+### Watch
+
+General scenes from other angles need models that do not fit this computer today (see the research). Look again when one does.
+
+---
+
+# The first plan (1.0, September 2026)
+
+Kept as history: the phases that built the application. Its photo and video backends were replaced in 2.0 and again in 3.0, and VR180
+(phase 7) was dropped in 2.0.
 
 ## Phase 0 — Repository reconnaissance
 

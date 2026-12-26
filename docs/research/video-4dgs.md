@@ -1,5 +1,7 @@
 # Video → 4D Gaussian Splatting (research and plan, October 2026)
 
+> **History.** Research for version 1.0 (October 2026). The current one is [v3-angles-and-splats.md](v3-angles-and-splats.md).
+
 Owner request (October 2026): videos are useless today, because only one frame really becomes 3D. Videos
 should become **4D Gaussian splats** (3D that moves over time), with a **player** for them. The current VR180
 video path is to be removed and rebuilt on top of 4DGS. This comes after the single-photo work (rc41–rc46).

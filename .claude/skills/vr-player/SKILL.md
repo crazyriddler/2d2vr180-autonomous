@@ -1,10 +1,10 @@
-# VR player skill (2D2VR 2.0)
+# VR player skill (since 2D2VR 2.0; unchanged in 3.0 at the owner's request)
 
 The output is a 3D scene you walk into, never a flat stereo image: splats (.splat/.ply) for photos and
 splat videos (.splv) for videos, played by `assets/webxr/player.*` (browser, WebXR) and the app's 3D viewer.
 
 Rules:
-1. The scene's real-world size comes from the reconstruction (eye distance, human model, measured depth);
+1. The scene's real-world size comes from the reconstruction (measured depth and the size of the people);
    the player's size control (A/X smaller, B/Y bigger, stick click resets) only corrects what is off.
 2. Playback speed is the video's: the sound is the clock; when a frame is not decoded yet, wait, never skip.
 3. Memory is bounded: frames are streamed (HTTP range requests) and decoded a few seconds ahead.

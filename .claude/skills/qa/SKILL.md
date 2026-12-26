@@ -9,11 +9,14 @@ Validate:
 - parseability;
 - source-view similarity;
 - camera trajectory;
-- VR180 eye ordering;
+- provenance: what was seen, what was imagined;
 - no NaN/Inf in 3D data;
 - VRAM peak;
 - runtime;
 - logs.
+
+Tests: `tests/unit` and `tests/integration` (the app), `tests/engines` (the workers, with the exact packages of the app:
+`scripts/engine_tests.py`; there a skipped test is a failure), `tests/upstream` (rewritten networks against the originals).
 
 Keep small deterministic fixtures in `tests/fixtures/` only if licensing permits.
 Large media belongs outside Git.

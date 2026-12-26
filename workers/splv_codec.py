@@ -12,6 +12,7 @@ File:
 Header (JSON):
   version, fps, frames, count (K), keyframe_interval, quant {u, v, logz, logs: [lo, hi]},
   camera {width, height, fx, fy, cx, cy} (OpenCV, the filming camera; splats are in its frame),
+  up [x, y, z] the vertical, if measured, start (4,4) where a viewer should start, camera to world, if not there (both optional),
   index [[offset, size, keyframe], ...] (offsets from the start of the data section),
   audio {offset, size, mime} | null, plus free-form metadata (app, source, scale).
 Frame = 14 filter bytes (one per field) + a zlib/deflate stream of planar arrays of K values each:

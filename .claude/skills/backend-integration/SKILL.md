@@ -2,13 +2,13 @@
 
 Every backend must implement the internal adapter contract.
 
-Required methods:
-- prepare
-- can_run
+The contract is `src/twod2vr/backends/base.py`; the engines share `backends/engine.py` (`Engine`, `Run`). Required:
+- availability (what is missing, and why it cannot run)
 - estimate
-- run
-- export
+- run (or `make(run)` in an `Engine`: a run of workers, each with its lighter retries)
 - cleanup
+
+What each user choice means for an engine belongs in `plans.py`, not in the adapter.
 
 Requirements:
 - no hard-coded user paths;

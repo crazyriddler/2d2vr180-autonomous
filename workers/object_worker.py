@@ -362,6 +362,8 @@ def make(req, device, torch):
         log("the size of the object could not be measured; it is put one metre away")
         scale = 1 / float(t[2])
     s, light = (move(x, R, t, scale, torch) for x in (s, pose.s))
+    ends = light["means"].quantile(torch.tensor([0.01, 0.99], device=device), dim=0)
+    note.update(up=[round(float(v), 5) for v in R[:, 2]], centre=[round(float(v), 4) for v in ends.mean(0)])       # its own vertical is z
     log(f"the object covers the photo's subject by {note['overlap']:.0%} seen from {note['yaw']}° and {note['pitch']}° above; "
         f"its colours match at {note['db']} dB; it is {float(t[2]) * scale:.2f} m away")
     if note["overlap"] < 0.75:

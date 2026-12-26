@@ -1,6 +1,8 @@
 import numpy as np
+import pytest
 
 from twod2vr.align import estimate_up, level_c2w, quat_xyzw_to_rotmat, viewer_transform
+from twod2vr.backends.engine import in_front_of
 from twod2vr.scene import Camera, GaussianScene
 
 
@@ -63,3 +65,30 @@ def test_featureless_scene_falls_back_to_camera_up():
                        np.ones(n, np.float32), np.zeros((n, 3), np.float32))
     est = estimate_up(sc)
     assert est.method == "camera" and np.allclose(est.up, [0, -1, 0])
+
+
+def test_a_measured_vertical_is_used_as_it_is():
+    """A subject on its own has no floor to tell what is level: the engine that made it does."""
+    rcw = _rx(-20)
+    sc = _room(rcw)
+    sc.up = [0.0, -3.0, 0.3]
+    est = estimate_up(sc)
+    assert est.method == "measured" and np.allclose(est.up, np.array(sc.up) / np.linalg.norm(sc.up)) and np.isclose(est.tilt_deg, np.degrees(np.arctan(0.1)))
+    assert sc.subset(np.arange(10)).up == sc.up
+
+
+@pytest.mark.parametrize("tilt, steepest, stays", [(8, 10, True), (35, 10, False), (35, 0, False), (89.9, 0, False), (-30, 10, False)])
+def test_where_the_viewers_start_with_a_subject_alone(tilt, steepest, stays):
+    """Photographed from ``tilt`` degrees above, 20 degrees to the side: seen upright, straight ahead, from as far."""
+    rcw = _rx(-tilt)                                            # level axes (x right, y down, z ahead) → the camera's
+    a, e, far = np.radians(20), np.radians(tilt), 2.5
+    centre = rcw.T @ (far * np.array([np.cos(e) * np.sin(a), np.sin(e), np.cos(e) * np.cos(a)]))
+    up = rcw.T @ [0, -1.0, 0]
+    c2w = in_front_of(centre, up, steepest)
+    assert np.isclose(np.linalg.det(c2w[:3, :3]), 1) and np.allclose(-c2w[:3, 1], up)
+    seen = c2w[:3, :3].T @ (centre - c2w[:3, 3])                  # the middle of the subject, for who looks from there
+    assert np.isclose(np.linalg.norm(seen), far) and abs(seen[0]) < 1e-9 and seen[2] > 0
+    assert np.degrees(np.arctan2(abs(seen[1]), seen[2])) <= steepest + 1e-6 or stays
+    assert np.allclose(c2w[:3, 3], 0) == stays
+    if 0 < tilt < 80:                                           # not turned around: what was at the right still is
+        assert c2w[:3, 0] @ [1, 0, 0] > 0.8

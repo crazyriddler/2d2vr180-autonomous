@@ -782,7 +782,7 @@ class ComponentsPage(QWidget):
         self.stop_btn.clicked.connect(lambda: self.win.installer.cancel())
         head.addWidget(self.stop_btn)
         v.addLayout(head)
-        v.addWidget(note(f"Engines and AI models are downloaded once from their original publishers into "
+        v.addWidget(note(f"Engines and AI models are downloaded once from the internet into "
                          f"<code>{app_paths().root}</code>. Nothing you process ever leaves this computer. "
                          "Downloads go on by themselves if the connection drops, and are verified before use. If you do not want "
                          "everything, choose on the Create page what you want to make: it offers to install only what that needs."))
@@ -881,7 +881,7 @@ class ComponentsPage(QWidget):
         box = QMessageBox(self)
         box.setWindowTitle("Model licences")
         box.setTextFormat(Qt.RichText)
-        box.setText("These models are downloaded from their original publishers. Please read their licences:"
+        box.setText("These models are downloaded from the pages below. Please read their licences:"
                     + "".join(rows) + "<p>Do you accept these licences?</p>")
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
         if box.exec() != QMessageBox.Yes:

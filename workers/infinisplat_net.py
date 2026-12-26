@@ -16,8 +16,9 @@ names and shapes). What was changed on purpose:
   * the Gaussians are composed directly in the camera's frame (metres, OpenCV axes).
 The DINOv3 ViT-L/16 code comes from the pinned ``dinov3`` package (facebookresearch/dinov3).
 
-InfiniSplat is Copyright (c) the InfiniSplat authors, released under the PRL License v1.0; BasicEncoder is
-Copyright (c) Meta Platforms, Inc. and affiliates (CoTracker). Notices: THIRD_PARTY_NOTICES.md.
+InfiniSplat is Copyright (c) 2026 ZJU3DV Group at Zhejiang University, Project Registration License v1.0:
+workers/LICENSE-infinisplat.md. BasicEncoder follows the one of CoTracker, Copyright (c) Meta Platforms, Inc. and
+affiliates, CC BY-NC 4.0.
 """
 
 import math

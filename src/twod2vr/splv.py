@@ -4,6 +4,7 @@ photo (.npz, workers/splat_io.py). Both modules need NumPy only and are shared w
 from __future__ import annotations
 
 import importlib.util
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -53,9 +54,11 @@ def camera_of(header: dict) -> Camera:
 def frame_scene(reader, k: int) -> GaussianScene:
     """Frame ``k`` of a splat video as a scene (camera frame of the filming camera, metres)."""
     f = reader.frame(k)
-    n = len(f["opacity"])
+    n, cams = len(f["opacity"]), [camera_of(reader.header)]
+    if reader.header.get("start"):
+        cams.insert(0, replace(cams[0], c2w=np.array(reader.header["start"], np.float64)))
     return GaussianScene(f["means"], f["scales"], f["quats"], f["opacity"], f["colors"],
-                         np.full(n, INFERRED, np.uint8), cameras=[camera_of(reader.header)], metric_scale=True)
+                         np.full(n, INFERRED, np.uint8), cameras=cams, metric_scale=True, up=reader.header.get("up"))
 
 
 def open_reader(path: Path):

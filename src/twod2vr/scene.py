@@ -68,8 +68,9 @@ class GaussianScene:
     colors: np.ndarray             # (N,3) float32 in [0,1] (display/sRGB-like, DC term)
     provenance: np.ndarray | None = None   # (N,) uint8
     sh_rest: np.ndarray | None = None      # (N,K) float32 higher-order SH, preserved verbatim
-    cameras: list[Camera] = field(default_factory=list)
+    cameras: list[Camera] = field(default_factory=list)     # first: where the viewers start; last: where the picture was taken
     metric_scale: bool = False
+    up: list[float] | None = None          # the vertical, when who made the scene measured it (else it is looked for in the splats)
 
     def __post_init__(self) -> None:
         n = len(self.means)
@@ -112,7 +113,7 @@ class GaussianScene:
         return GaussianScene(self.means[mask], self.scales[mask], self.quats[mask], self.opacity[mask],
                              self.colors[mask], self.provenance[mask],
                              None if self.sh_rest is None else self.sh_rest[mask],
-                             list(self.cameras), self.metric_scale)
+                             list(self.cameras), self.metric_scale, self.up)
 
     def coverage(self) -> dict:
         n = max(len(self), 1)
@@ -240,6 +241,7 @@ def read_gaussian_ply(path: Path) -> GaussianScene:
         m = json.loads(meta.read_text())
         scene.cameras = [Camera.from_dict(c) for c in m.get("cameras", [])] or scene.cameras
         scene.metric_scale = bool(m.get("metric_scale", False))
+        scene.up = m.get("up")
     return scene
 
 
@@ -304,6 +306,7 @@ def write_scene_meta(scene: GaussianScene, path: Path) -> None:
         "count": len(scene),
         "coverage_by_splat": scene.coverage(),
         "cameras": [c.to_dict() for c in scene.cameras],
+        "up": scene.up,
     }, indent=2))
 
 

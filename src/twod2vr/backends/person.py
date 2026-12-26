@@ -17,7 +17,7 @@ import numpy as np
 
 from .. import plans
 from .base import DYNAMIC, HUMAN, NOVEL_VIEW_COMPLETION, SINGLE_VIEW, BackendError, BackendResult
-from .engine import ENGINE, POINTMAP, RENDERER, SEG, Engine, Run
+from .engine import ENGINE, POINTMAP, RENDERER, SEG, Engine, Run, in_front_of
 
 
 class PersonBackend(Engine):
@@ -59,6 +59,9 @@ class PersonBackend(Engine):
             "birefnet_path": run.file("birefnet"), "views": plan, "front_side": 2560})
         found, made = body["report"], body["outputs"]
         run.keep("body", made.get("check"))
+        run.up = found["up"]
+        if c["background"] != "scene":
+            run.start = in_front_of(found["centre"], run.up, 10)
         if found["people"] > 1:
             run.warnings.append(f"There are {found['people']} people: this is made of one of them, the largest and most central.")
 

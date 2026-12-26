@@ -20,7 +20,7 @@ import numpy as np
 class UpEstimate:
     up: np.ndarray            # unit vector, scene coordinates
     confidence: float         # fraction of planar area supporting it
-    method: str               # "geometry" | "camera"
+    method: str               # "measured" | "geometry" | "camera"
     tilt_deg: float           # angle between the camera's up and the estimated up
 
     def to_dict(self) -> dict:
@@ -55,6 +55,9 @@ def estimate_up(scene, max_points: int = 400_000, seed: int = 0) -> UpEstimate:
     c2w = _ref_c2w(scene)
     prior = -c2w[:3, 1]                    # OpenCV: y points down in the camera
     prior = prior / np.linalg.norm(prior)
+    if getattr(scene, "up", None) is not None:      # the engine measured it: a subject alone has no floor or walls to tell
+        up = np.asarray(scene.up, np.float64) / np.linalg.norm(scene.up)
+        return UpEstimate(up, 1.0, "measured", float(np.degrees(np.arccos(np.clip(up @ prior, -1, 1)))))
     means = np.asarray(scene.means, np.float64)
     ok = np.isfinite(means).all(1)
     if getattr(scene, "opacity", None) is not None:

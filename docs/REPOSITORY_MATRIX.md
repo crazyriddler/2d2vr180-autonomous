@@ -1,34 +1,41 @@
-# Upstream Repository Matrix
+# Upstream repositories
 
-Verified live on 2026-09-27 (commits in `config/upstream-lock.json`). "4080 16GB"
-reflects documentation/code inspection only — no GPU test has run yet.
+What each outside project does for 2D2VR 3.0, and the ones that were studied and left out. Exact commits, licences and what was copied or
+rewritten: `config/upstream-lock.json`. Files, sizes and hashes of the models: `config/model-manifest.json`. The reasons, with their sources:
+[research/v3-angles-and-splats.md](research/v3-angles-and-splats.md). Checked on 2026-12-26.
 
-| Project | Role | Stage | Integration status | License (code / weights) | Category | Windows w/o toolchain | 4080 16GB |
-|---|---|---|---|---|---|---|---|
-| Splatline | orchestrator reference | P0 | reference only | MIT / — | reference-only | n/a | n/a |
-| recon3d | video → 3DGS/mesh | P0 | adapter `recon3d_video`; Windows runtime install verified in CI (prebuilt gsplat 1.5.3+pt24cu124; no gtsam wheel → no factor-graph refinement) | MIT / VGGT-1B non-commercial | local-user-only | yes (verified) | likely (chunking) |
-| VGGT | poses/depth | P0 | via recon3d | commercial-OK / 1B non-commercial, 1B-Commercial gated | redistributable-code-restricted-model | yes | likely with chunking |
-| **MoGe** (new) | monocular metric geometry | P0 | adapter `moge_rgbd`; Windows runtime install verified in CI | MIT / MIT (HF cards) | redistributable | yes (verified) | yes (expected) |
-| SHARP | single-image 3DGS | P1 | adapter `sharp` (research profile) | Apple / research-only | local-user-only | yes | likely |
-| One2Scene | explorable single-image scene | P2 | unsupported | none / unspecified | blocked | no | unlikely (19 GB ckpt) |
-| LongSplat | long-video 3DGS | P1 | unsupported | NVIDIA NC + Inria / MASt3R NC | local-user-only | no (CUDA ext.) | unknown |
-| DepthSplat (`cvg/depthsplat`) | depth-conditioned 3DGS | P2 | not integrated | MIT / to verify | local-user-only | unknown | unknown |
-| GSFixer | generative repair | P2 | unsupported | none / unspecified | blocked | no | unlikely |
-| GSFix3D | repair/inpainting | P2 | unsupported | Apache+Inria (NC) / OpenRAIL++-M | local-user-only | no | unknown |
-| gsplat | Gaussian rasteriser/training | P0 | inside runtimes | Apache-2.0 | redistributable | wheels for some combos | yes |
-| **Depth-Anything-V2** (new) | relative depth | P1 | adapter `depth_anything_v2` (Small, via transformers) | Apache-2.0 / Small Apache-2.0 | redistributable (Small) | yes (verified) | yes |
-| **Depth Pro** (new) | metric depth | candidate | not integrated | Apple / Apple | local-user-only | yes | likely |
-| TripoSplat (new, via Splatline) | single-image 3DGS | candidate | not evaluated | reported MIT | to verify | to verify | to verify |
-| FFmpeg 7.1 | media | P0 | bundled `bin/ffmpeg.exe` (separate process) | GPL-3.0-or-later | redistributable with source offer | yes | yes |
+## In the app
 
-## License policy
+| Project | What for | Code / models | On 16 GB |
+|---|---|---|---|
+| MoGe-3 (Microsoft) | depth in metres, lens, level | MIT / CC BY-NC-SA 4.0 | runs on the owner's card (2.0) |
+| InfiniSplat (Zhejiang University) | splats from the front, fed with that depth | Project Registration License, both | expected |
+| Sapiens2 (Meta) | which pixels are people, and their shape | Sapiens2 License, both | runs on the owner's card (2.0) |
+| SAM 3D Body and MHR (Meta) | skeleton, skin and movement of a person | SAM License and Apache-2.0, both | expected |
+| 4DAnyone (Ant Group) | what other cameras around a person would have seen | Apache-2.0 / Apache-2.0, its fast adapter CC BY-NC-SA 4.0 | with the app's own memory plan |
+| Wan 2.2 (Alibaba) | the picture encoder that 4DAnyone uses | Apache-2.0, both | in parts |
+| Idol (SperidLabs) | a whole object from a photo | Apache-2.0, both | 7.2 GB, says its author |
+| TripoSplat (VAST) | Idol's two image encoders, which it offers without a form | MIT / DINOv3 License and Apache-2.0 | see Idol |
+| BiRefNet | cutting the subject out | MIT, both | yes |
+| gsplat (Nerfstudio) | drawing and learning splats | Apache-2.0 / none | runs on the owner's card (2.0) |
+| ComfyUI-SplatKit | the idea of its splat cleaning | MIT / none | - |
+| splaTV | the player's drawing code | MIT / none | - |
+| uv, FFmpeg | installing the engines; reading videos | MIT or Apache-2.0; GPL-3.0 (separate program) | - |
 
-A project can be `reference-only`, `local-user-only`, `redistributable`,
-`redistributable-code-restricted-model` or `blocked`. Never infer model-weight
-licensing from source-code licensing. Models are downloaded from their original
-hosts by the model manager after the user accepts the license; nothing is mirrored.
+## Studied and left out
 
-## Additional research
+| Project | Why not |
+|---|---|
+| ComfyUI-H3AltAngle and MiniMax H3 (the owner's link) | The method is the one 3.0 follows: all angles together, from known cameras. The model has 33 billion parameters, far more than this card holds, and its licence leaves out the European Union |
+| CrossView-Warp, 3DREAL and other adapters for H3 and LTX | the same models, or views too free to make splats from |
+| NeoVerse | general scenes in motion, but about 74 GB of graphics memory (38 GB in its low mode) |
+| InfiniSplat v3 / SplatAnything | made for several pictures of the same thing, and the model alone is 16.4 GB |
+| SHARP (Apple), used in 2.0 | a fixed grid of 1.18 million splats, and a depth of its own that had to be corrected; InfiniSplat starts from the measured one |
+| Qwen views, VGGT and training on them, used in 1.x | views drawn one by one never agree with each other |
+| comfyui-cumuli | its licence does not allow it to be copied; only read |
 
-Search for newer projects at the start of each phase; add only after license check,
-reproducibility check, RTX 4080 test and quality comparison.
+## Rules
+
+- A model's licence is never inferred from its code's. Models are downloaded after the user has seen the licence, from the
+  pages of their authors; only SAM 3D Body comes from an open copy with the same SHA-256, because Meta's page asks for a form. Nothing is packaged.
+- Categories in the lock file: `reference-only`, `local-user-only`, `redistributable`, `redistributable-code-restricted-model`, `blocked`.
