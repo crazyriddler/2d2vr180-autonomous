@@ -21,6 +21,10 @@ Legend: ✅ done and tested here · 🟡 made and tested with stand-ins, not yet
 - ✅ The main engine that 2.0.0-rc10 installed is updated in place by CI: about 0.1 GB, PyTorch stays; the app says so and calls it an update
 - ✅ The engines' tests also run on an imaginary card (`tests/engines/imaginary_card.py`): the branches in 16 bits, and no mixing of what is on
   the card with what is in RAM
+- 🟡 Views that disagree are straightened while the splats learn (`Trainer.slipped`); how much 4DAnyone's really do will be in the reports of
+  the owner's jobs (`views_off_px`)
+- ✅ 3.0.0-rc1 published as a pre-release by run 51909509716 (every job green, the clean Windows and the update from 2.0 included); the ZIP
+  was downloaded and compared with the repository
 - ⬜ Owner's tests on the RTX 4080 and the headset
 
 ## 2.0 — the reform (2026-10-14): Real 3D photos and splat videos, VR180 removed
