@@ -41,7 +41,7 @@ class FakeMoge:
         h, w = t.shape[1:]
         red = (t[0] > 0.5).float()
         cx = float((red.sum(0) * (torch.arange(w) + 0.5)).sum() / red.sum().clamp(min=1)) / w * W
-        z = torch.from_numpy(world(h, w, cx - 160)[0]).float() * (1 + self.wobble * math.sin(len(self.calls) * 2.0))
+        z = torch.from_numpy(world(h, w, cx - 160 if red.any() else 1e4)[0]).float() * (1 + self.wobble * math.sin(len(self.calls) * 2.0))
         f = 0.5 / math.tan(math.radians(fov_x or 57.0) / 2)
         mask = torch.ones(h, w, dtype=torch.bool)
         mask[:1] = False
@@ -278,3 +278,72 @@ def test_splat_files(tmp_path):
     assert (d["provenance"] == splat_io.INFERRED).all() and d["colors"].dtype == np.float32
     with pytest.raises(ValueError):
         splat_io.save(tmp_path / "b.npz", {**s, "opacity": torch.rand(4)})
+
+
+def without_the_ball(folder, n, shift):
+    """The outline of the ball in each frame, as body_worker.py saves it: a crop with a lens of its own, twice as fine."""
+    lens = np.array([[F_PX, 0, W / 2], [0, F_PX, H / 2], [0, 0, 1]])
+    front = []
+    (folder / "front").mkdir()
+    for i in range(n):
+        x0, y0 = 90 + shift * i, 30
+        y, x = np.mgrid[0:320, 0:280] / 2.0
+        inside = ((x + 0.25 + x0 - 160 - shift * i) / 50) ** 2 + ((y + 0.25 + y0 - 110) / 70) ** 2 < 1
+        Image.fromarray(inside.astype(np.uint8) * 255).save(folder / "front" / f"{i:04d}.png")
+        front.append({"width": 280, "height": 320, "K": [[2 * F_PX, 0, 2 * (W / 2 - x0)], [0, 2 * F_PX, 2 * (H / 2 - y0)], [0, 0, 1]]})
+    (folder / "rig.json").write_text(json.dumps({"filmed": {"width": W, "height": H, "K": lens.tolist()}, "front": front}))
+    return {"rig": str(folder / "rig.json"), "front_dir": str(folder / "front")}
+
+
+def test_the_scene_without_its_subject(engine):
+    _, pic = world(H, W)
+    Image.fromarray(pic).save(engine.dir / "photo.png")
+    res, _ = engine(mode="photo", image=str(engine.dir / "photo.png"), grid=H * W, budget=60_000, passes=1, without=without_the_ball(engine.dir, 1, 0))
+    sp = splat_io.load(res["outputs"]["splats"])
+    assert np.abs(sp["means"][:, 2] - 4).max() < 0.1 and (sp["colors"][:, 0] < 0.35).mean() > 0.99             # only the wall is left
+    u, v = sp["means"][:, 0] / sp["means"][:, 2] * F_PX + W / 2, sp["means"][:, 1] / sp["means"][:, 2] * F_PX + H / 2
+    ball = ((u - 160) / 50) ** 2 + ((v - 110) / 70) ** 2 < 1
+    assert (sp["provenance"][ball] == splat_io.UNKNOWN).mean() > 0.99 and ball.mean() > 0.1
+    far = ((u - 160) / 60) ** 2 + ((v - 110) / 80) ** 2 > 1
+    assert (sp["provenance"][far] == splat_io.OBSERVED).all()
+    assert res["over_original"] == pytest.approx(1, abs=0.01) and all(c["fov"] in (None, FOV) for c in engine.moge.calls)
+
+
+def test_a_clip_without_its_subject_shows_what_is_behind(engine):
+    """The ball moves across a wall and the camera is still: the wall behind it is known from other frames."""
+    frames = []
+    for i in range(6):
+        Image.fromarray(world(H, W, 12.0 * i)[1]).save(engine.dir / f"f{i}.png")
+        frames.append(str(engine.dir / f"f{i}.png"))
+    clip = without_the_ball(engine.dir, 6, 12)
+    res, events = engine(mode="video", frames=frames, grid=H * W, keyframe_interval=3, without=clip)
+    assert any("stands still" in e.get("message", "") for e in events) and res["over_original"] == pytest.approx(1, abs=0.02)
+    prev, wall = None, world(H, W, 1e4)[1] / 255
+    for i in range(6):
+        folder = res["outputs"]["frames_dir"]
+        data = open(os.path.join(folder, f"{i:06d}.bin"), "rb").read()
+        prev = codec.decode_frame(data, res["count"], None if json.load(open(os.path.join(folder, f"{i:06d}.bin.json")))["key"] else prev)
+        s = codec.dequantize(prev, res["quant"])
+        on = s["opacity"] > 0.3
+        assert np.abs(s["means"][on, 2] - 4).max() < 0.15
+        z, c = render({k: v[on] for k, v in s.items()}, F_PX, H, W)
+        known = np.isfinite(z) & (((np.mgrid[0:H, 0:W][1] - 160 - 12 * i) / 50) ** 2 < 0.9) & (np.abs(np.mgrid[0:H, 0:W][1] - 190) > 26)
+        assert known.sum() > 300
+        assert np.abs(c - wall)[known].mean() < 0.05, i
+
+
+def test_carrying_on_the_background():
+    from without import Without, carry_on
+
+    y, x = np.mgrid[0:90, 0:140].astype(np.float32)
+    ramp = np.stack([x, 2 * y, x + y], -1)
+    hole = (np.hypot(x - 70, y - 45) < 20)
+    out = carry_on(ramp, ~hole)
+    assert (out[~hole] == ramp[~hole]).all() and np.abs(out - ramp)[hole].mean() < 9 and np.isfinite(out).all()
+    # a hole that reaches the edge, and nothing known at all in a corner
+    hole = x > 100
+    assert np.abs(carry_on(ramp, ~hole)[hole].mean(0) - ramp[~hole & (x > 80)].mean(0)).max() < 25
+    w = Without({"mask": ""}, lambda m: None)
+    w.hidden = lambda i, h, w_: np.ones((h, w_), bool)
+    with pytest.raises(ValueError, match="fills the whole picture"):
+        w.picture(0, np.zeros((40, 50, 3), np.uint8))
