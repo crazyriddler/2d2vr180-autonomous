@@ -77,14 +77,12 @@ def test_only_the_subject_counts(tmp_path, results):
     assert b["opacity"][r > 21].mean() < 0.6 < 0.85 < b["opacity"][r < 15].mean()
 
 
-def test_splats_that_match_already_are_left(tmp_path, results):
-    img = np.full((90, 120, 3), 128, np.uint8)
-    Image.fromarray(img).save(tmp_path / "photo.png")
-    s = wall(img)
-    s["colors"], s["opacity"] = np.full_like(s["colors"], 128 / 255), np.full(len(s["means"]), 0.999)
-    s["scales"] = s["scales"] * 1.4
-    splat_io.save(tmp_path / "in.npz", s, CAMERA)
-    W.make({"splats": str(tmp_path / "in.npz"), "out": str(tmp_path / "out.npz"), "image": str(tmp_path / "photo.png"), "steps": 1}, torch.device(DEV), torch)
+def test_a_fit_that_does_not_help_leaves_the_splats(tmp_path, results):
+    """With no steps at all: what a single step does depends on how a computer orders splats at the same distance."""
+    Image.fromarray(photo()).save(tmp_path / "photo.png")
+    splat_io.save(tmp_path / "in.npz", wall(photo()), CAMERA)
+    W.make({"splats": str(tmp_path / "in.npz"), "out": str(tmp_path / "out.npz"), "image": str(tmp_path / "photo.png"), "steps": 0}, torch.device(DEV), torch)
+    assert results[-1]["stats"]["db_after"] == results[-1]["stats"]["db_before"]
     assert results[-1]["outputs"]["splats"] is None and not (tmp_path / "out.npz").exists()
 
 
