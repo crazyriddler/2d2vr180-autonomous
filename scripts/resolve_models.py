@@ -164,12 +164,21 @@ def _rebuild(storage, _offset, size, *_rest) -> _Tensor:
     return _Tensor(storage[1] if isinstance(storage, tuple) else "?", size)
 
 
+class _Names(dict):
+    """An OrderedDict of the file, with whatever attributes it gives to it."""
+
+
 class _Reader(pickle.Unpickler):
-    """Reads names and shapes only: no class of the file is imported, no storage is read."""
+    """Reads names and shapes only: no class of the file is imported, no storage is read. ``asked``: the classes it names."""
+
+    def __init__(self, *args) -> None:
+        super().__init__(*args)
+        self.asked: set[str] = set()
 
     def find_class(self, module: str, name: str):
+        self.asked.add(f"{module}.{name}")
         if (module, name) == ("collections", "OrderedDict"):
-            return dict
+            return _Names
         if module == "torch._utils" and name.startswith("_rebuild_tensor"):
             return _rebuild
         if module == "torch._utils" and name == "_rebuild_parameter":
@@ -186,7 +195,8 @@ class _Reader(pickle.Unpickler):
 def pickle_tensors(url: str) -> dict:
     with zipfile.ZipFile(RemoteFile(url)) as z:
         name = next(n for n in z.namelist() if n.endswith("data.pkl"))
-        root = _Reader(io.BytesIO(z.read(name))).load()
+        reader = _Reader(io.BytesIO(z.read(name)))
+        root = reader.load()
     out: dict = {}
     other: dict = {}
 
@@ -200,7 +210,7 @@ def pickle_tensors(url: str) -> dict:
             other[prefix] = str(node)[:120]
 
     walk(root, "")
-    return {"tensors": out, "other": dict(list(other.items())[:60])}
+    return {"tensors": out, "other": dict(list(other.items())[:60]), "classes": sorted(reader.asked)}
 
 
 def attempt(fn, *args):

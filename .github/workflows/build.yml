@@ -193,3 +193,36 @@ jobs:
           name: integration
           path: C:\ci-out\*
           if-no-files-found: warn
+
+  update:
+    # The first thing that someone who has 2.0 will do: the new version updates the main engine in the same data folder.
+    if: github.event_name == 'workflow_dispatch' && inputs.integration
+    needs: build-windows
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      TWOD2VR_HOME: C:\2d2vr-home
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: 2d2vr-windows
+          path: new
+      - name: 2.0 installs its engine and this version updates it
+        shell: pwsh
+        run: |
+          gh release download v2.0.0-rc10 --repo ${{ github.repository }} --pattern "*portable-win64.zip" --dir old
+          $app = @{}
+          foreach ($v in "old", "new") {
+            Expand-Archive (Get-ChildItem "$v\*portable-win64.zip")[0].FullName "$v\app"
+            $app[$v] = (Get-ChildItem "$v\app" -Recurse -Filter 2d2vr-cli.exe)[0].FullName
+          }
+          & $app.old runtimes install photo-cu128 | Tee-Object old.log | Select-Object -Last 5
+          if ($LASTEXITCODE) { Get-Content old.log -Tail 60; exit 1 }
+          & $app.new runtimes list
+          $began = Get-Date
+          & $app.new runtimes install photo-cu128 | Tee-Object new.log
+          if ($LASTEXITCODE) { exit 1 }
+          "updated in $([int]((Get-Date) - $began).TotalSeconds) s"
+          & $app.new runtimes list
+          if (Select-String new.log -Pattern "\+ torch==") { "PyTorch was installed again"; exit 1 }
