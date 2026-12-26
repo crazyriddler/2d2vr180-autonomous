@@ -29,30 +29,10 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _protocol import cap_vram, emit, log, progress, run, torch_env, vram_peak_mib  # noqa: E402
+from pictures import fit_side, read_picture  # noqa: E402
 
 
 # ------------------------------------------------------------------------------------------------- the pictures
-
-def read_picture(path):
-    """(H,W,3) uint8, turned as its EXIF says."""
-    import numpy as np
-    from PIL import Image, ImageOps
-
-    with Image.open(path) as im:
-        return np.asarray(ImageOps.exif_transpose(im).convert("RGB"))
-
-
-def fit_side(img, side):
-    """The picture with its long side at most ``side`` pixels."""
-    import numpy as np
-    from PIL import Image
-
-    h, w = img.shape[:2]
-    s = side / max(h, w)
-    if s >= 1:
-        return img
-    return np.asarray(Image.fromarray(img).resize((max(1, round(w * s)), max(1, round(h * s))), Image.LANCZOS))
-
 
 def grid_size(h, w, points):
     """Rows and columns of about ``points`` square cells with the picture's shape (even numbers)."""

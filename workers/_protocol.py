@@ -20,9 +20,20 @@ import traceback
 PREFIX = "@@2D2VR "
 
 
+class BadInput(Exception):
+    """The picture or the options cannot give a result; the message is shown to the user as it is."""
+
+
+def plain(x):
+    """For json.dump(default=…): NumPy numbers and arrays as Python ones."""
+    if hasattr(x, "tolist"):
+        return x.tolist()
+    raise TypeError(f"{type(x).__name__} cannot be written as JSON")
+
+
 def emit(event, **kw):
     kw["event"] = event
-    sys.stdout.write(PREFIX + json.dumps(kw) + "\n")
+    sys.stdout.write(PREFIX + json.dumps(kw, default=plain) + "\n")
     sys.stdout.flush()
 
 
@@ -89,5 +100,8 @@ def run(main):
             msg = f"out of system memory (RAM): {msg}. Close other programs or enlarge the Windows page file."
         elif isinstance(e, FileNotFoundError):
             code = "model_missing"
+        elif isinstance(e, BadInput):
+            emit("error", code="bad_input", message=msg)
+            sys.exit(1)
         emit("error", code=code, message=f"{name}: {msg}", traceback=traceback.format_exc()[-4000:])
         sys.exit(1)
