@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": "2026-12-26",
-  "installer": "Bundled uv (Astral, MIT/Apache-2.0) creates each runtime under <app-data>/runtimes/<id>: 'uv python install' fetches a python-build-standalone interpreter, then 'uv pip sync <lock>' installs exactly the Windows lock (config/locks/<id>.txt, generated with 'uv pip compile --python-platform x86_64-pc-windows-msvc' from <id>.in) and removes whatever an older version of the app had there. Local-version suffixes select CUDA builds (e.g. torch==2.8.0+cu128). Upstream code comes from GitHub commit archives; no system Python, Git, compiler or CUDA toolkit is used. The smoke test runs in the workers folder, as the workers do.",
+  "installer": "Bundled uv (Astral, MIT/Apache-2.0) creates each runtime under <app-data>/runtimes/<id>: 'uv python install' fetches a python-build-standalone interpreter, then 'uv pip sync <lock>' installs exactly the Windows lock (config/locks/<id>.txt, generated with 'uv pip compile --python-platform x86_64-pc-windows-msvc' from <id>.in) and removes whatever an older version of the app had there. Local-version suffixes select CUDA builds (e.g. torch==2.8.0+cu128). Upstream code comes from GitHub commit archives; no system Python, Git, compiler or CUDA toolkit is used. The smoke test runs in the workers folder, as the workers do. FlexGEMM, which MoGe-3 uses, asks for the graphics card's name when it is imported: without a card the test only looks for both.",
   "runtimes": [
     {
       "id": "photo-cu128",
@@ -45,7 +45,7 @@
           "copy_package": "sam_3d_body"
         }
       ],
-      "smoke_test": "import torch, torchvision, cv2, scipy.ndimage, timm, triton, flex_gemm, moge.model.v3, dinov3.hub.backbones, fdanyone.views, fdanyone.skeleton.renderer, fdanyone.vendor.diffsynth.models.wan_video_dit, fdanyone.vendor.diffsynth.models.wan_video_vae, human_body; human_body._stand_ins(); import sam_3d_body.models.meta_arch; print('cuda', torch.cuda.is_available())",
+      "smoke_test": "import importlib, importlib.util, torch, torchvision, cv2, scipy.ndimage, timm, triton, dinov3.hub.backbones, fdanyone.views, fdanyone.skeleton.renderer, fdanyone.vendor.diffsynth.models.wan_video_dit, fdanyone.vendor.diffsynth.models.wan_video_vae, human_body; human_body._stand_ins(); import sam_3d_body.models.meta_arch; cuda = torch.cuda.is_available(); look = importlib.import_module if cuda else importlib.util.find_spec; assert look('flex_gemm') and look('moge.model.v3'); print('cuda', cuda)",
       "lock": "locks/photo-cu128.txt",
       "local_versions": {
         "torch": "+cu128",

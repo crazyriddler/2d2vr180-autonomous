@@ -123,7 +123,7 @@ def test_a_person_from_a_photo_180(ctx, rtx4080, photo):
     b, v, t = request(job, "body"), request(job, "views"), request(job, "train")
     assert b["views"] == {"per_layer": 12, "pitches": [10], "span": 180} and b["image"].endswith("frame_00000.png")
     assert b["body_ckpt"].endswith("model.ckpt") and b["body_rig"].endswith("mhr_model.pt") and b["mode"] == "photo"
-    assert v["clip"] == 121 and v["checkpoint"].endswith("4danyone/model.safetensors") and v["vae_path"].endswith("Wan2.2_VAE.pth")
+    assert v["clip"] == 121 and Path(v["checkpoint"]).as_posix().endswith("4danyone/model.safetensors") and v["vae_path"].endswith("Wan2.2_VAE.pth")
     assert "Turbo" in v["adapter"] and v["prompt"].endswith("prompt_context.safetensors") and v["human_pointmap"]
     assert t["steps"] == 12_000 and t["splats"] == 400_000 and "vgg" in t["vgg"] and t["relief_dir"]
     out, by = rep["outputs"], rep["coverage"]["by_splat"]

@@ -1,6 +1,6 @@
 """Resolve model metadata (exact revision, file sizes, LFS SHA256, licence, gating, tensor names and
 shapes) from Hugging Face. Runs in CI; only headers are read, no weights are downloaded. The JSON it
-prints is the source of config/model-manifest.json and of tests/data/state_dicts.json.gz, which the
+prints is the source of config/model-manifest.json and of tests/data/checkpoints.json.gz, which the
 tests compare with the network classes the workers build.
 
     python scripts/resolve_models.py > resolved.json
@@ -23,19 +23,17 @@ import zipfile
 
 # (repo, revision or "" for the default branch)
 HF_REPOS = [
-    ("AntResearch/4DAnyone", ""),
-    ("AntResearch/4DAnyone", "4c80e87b805a5f8461cf339cdbe2fb4249e585aa"),
-    ("ZhengPeng7/BiRefNet", ""),
-    ("ZhengPeng7/BiRefNet_HR-matting", ""),
-    ("ZhengPeng7/BiRefNet-portrait", ""),
-    ("Comfy-Org/sam-3d-body", ""),
-    ("facebook/sam-3d-body-dinov3", ""),
-    ("jetjodh/sam-3d-body-dinov3", ""),
-    ("gokayokyay/sam-3d-body", ""),
+    ("Ruicheng/moge-3-vitl", ""),
+    ("Ruicheng/moge-3-vitg", ""),
     ("PLUS-WAVE/InfiniSplat", ""),
-    ("ritianyu/SplatAnything", ""),
-    ("VAST-AI/TripoSplat", ""),
-    ("PeiqingYang/MatAnyone2", ""),
+    ("facebook/sapiens2-seg-0.4b", ""),
+    ("facebook/sapiens2-pointmap-1b", ""),
+    ("AntResearch/4DAnyone", ""),
+    ("facebook/sam-3d-body-dinov3", ""),        # the official one, behind a form: its hashes prove that the next is identical
+    ("jetjodh/sam-3d-body-dinov3", ""),
+    ("ZhengPeng7/BiRefNet", ""),
+    ("speridlabs/idol", ""),
+    ("VAST-AI/TripoSplat", ""),                 # the two image encoders that Idol uses, without a form
 ]
 # full tensor lists (name -> dtype, shape): safetensors headers and torch zip pickles
 TENSORS = [
@@ -45,30 +43,25 @@ TENSORS = [
     "AntResearch/4DAnyone/4danyone/Wan2.2_VAE.pth",
     "AntResearch/4DAnyone/perceptual/imagenet-vgg-verydeep-19-conv.safetensors",
     "ZhengPeng7/BiRefNet/model.safetensors",
-    "ZhengPeng7/BiRefNet_HR-matting/model.safetensors",
-    "Comfy-Org/sam-3d-body/detection/sam_3d_body_dinov3_bf16.safetensors",
     "jetjodh/sam-3d-body-dinov3/model.ckpt",
-    "gokayokyay/sam-3d-body/model.ckpt",
-    "PLUS-WAVE/InfiniSplat/checkpoints/infinisplat_rgb.ckpt",
     "PLUS-WAVE/InfiniSplat/checkpoints/infinisplat_lidar.ckpt",
+    "speridlabs/idol/denoiser.safetensors",
+    "speridlabs/idol/decoder.safetensors",
+    "speridlabs/idol/decoder_gs.safetensors",
     "VAST-AI/TripoSplat/diffusion_models/triposplat_fp16.safetensors",
     "VAST-AI/TripoSplat/vae/triposplat_vae_decoder_fp16.safetensors",
     "VAST-AI/TripoSplat/vae/flux2-vae.safetensors",
     "VAST-AI/TripoSplat/clip_vision/dino_v3_vit_h.safetensors",
-    "VAST-AI/TripoSplat/background_removal/birefnet.safetensors",
 ]
 HF_TEXT = [  # small files whose content is needed (configs, model cards)
     "AntResearch/4DAnyone/README.md",
-    "Comfy-Org/sam-3d-body/README.md",
     "jetjodh/sam-3d-body-dinov3/model_config.yaml",
-    "jetjodh/sam-3d-body-dinov3/README.md",
-    "gokayokyay/sam-3d-body/model_config.yaml",
     "PLUS-WAVE/InfiniSplat/README.md",
+    "speridlabs/idol/config.json",
+    "speridlabs/idol/README.md",
     "VAST-AI/TripoSplat/README.md",
-    "ZhengPeng7/BiRefNet/config.json",
-    "ZhengPeng7/BiRefNet_HR-matting/README.md",
 ]
-HF_SEARCH = ["sam-3d-body", "4DAnyone", "InfiniSplat", "InfiniDepth"]
+HF_SEARCH = ["idol", "4DAnyone", "InfiniSplat"]
 AGENT = {"User-Agent": "2D2VR-resolver"}
 
 
