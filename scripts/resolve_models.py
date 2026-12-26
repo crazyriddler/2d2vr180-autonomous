@@ -5,6 +5,7 @@ tests compare with the network classes the workers build.
 
     python scripts/resolve_models.py > resolved.json
     python scripts/resolve_models.py --publish resolved.json     # as check runs (GITHUB_TOKEN)
+    python scripts/resolve_models.py --check                     # are the manifest's downloads still there, and the same?
 """
 
 from __future__ import annotations
@@ -17,14 +18,16 @@ import os
 import pickle
 import struct
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
 
 # (repo, revision or "" for the default branch)
 HF_REPOS = [
-    ("Ruicheng/moge-3-vitl", ""),
-    ("Ruicheng/moge-3-vitg", ""),
+    ("microsoft/moge-3-vitl", ""),              # until 2026-12-11 in Ruicheng/moge-3-*
+    ("microsoft/moge-3-vitg", ""),
     ("PLUS-WAVE/InfiniSplat", ""),
     ("facebook/sapiens2-seg-0.4b", ""),
     ("facebook/sapiens2-pointmap-1b", ""),
@@ -54,6 +57,7 @@ TENSORS = [
     "VAST-AI/TripoSplat/clip_vision/dino_v3_vit_h.safetensors",
 ]
 HF_TEXT = [  # small files whose content is needed (configs, model cards)
+    "microsoft/moge-3-vitl/README.md",
     "AntResearch/4DAnyone/README.md",
     "jetjodh/sam-3d-body-dinov3/model_config.yaml",
     "PLUS-WAVE/InfiniSplat/README.md",
@@ -246,6 +250,41 @@ def resolve() -> dict:
     return out
 
 
+class _Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def offered(url: str) -> dict:
+    """What Hugging Face says of a file without sending it: its size and SHA256."""
+    try:
+        r = urllib.request.build_opener(_Stay).open(urllib.request.Request(url, headers=AGENT, method="HEAD"), timeout=60)
+    except urllib.error.HTTPError as e:                     # a redirect to the storage is the normal answer
+        if e.code not in (301, 302, 303, 307, 308):
+            return {"error": f"HTTP {e.code}"}
+        r = e
+    size = r.headers.get("X-Linked-Size") or r.headers.get("Content-Length")
+    return {"size": int(size) if size else None, "sha256": (r.headers.get("X-Linked-Etag") or "").strip('"')}
+
+
+def check() -> int:
+    """Every file of config/model-manifest.json: still offered, with the size and the SHA256 written there."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "model-manifest.json"), encoding="utf-8") as f:
+        models = json.load(f)["models"]
+    bad = 0
+    for m in models:
+        for x in m["files"]:
+            for wait in (5, 20, 60, 0):                     # the site has bad moments
+                got = attempt(offered, x["url"])
+                if "error" not in got or not wait:
+                    break
+                time.sleep(wait)
+            ok = got.get("size") == x["size_bytes"] and got.get("sha256") == x["sha256"]
+            bad += not ok
+            print("ok     " if ok else "CHANGED", m["id"], x["path"], "" if ok else got, flush=True)
+    return 1 if bad else 0
+
+
 def publish(path: str) -> None:
     """The JSON (gzip, base64) as the text of check runs on this commit, 60,000 characters each."""
     with open(path, "rb") as f:
@@ -268,5 +307,7 @@ def publish(path: str) -> None:
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--publish"]:
         publish(sys.argv[2])
+    elif sys.argv[1:2] == ["--check"]:
+        sys.exit(check())
     else:
         json.dump(resolve(), sys.stdout)

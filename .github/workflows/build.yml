@@ -42,7 +42,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
+  downloads:
+    # Every model file that the app downloads is still offered, with the size and the SHA256 of the manifest (nothing is downloaded).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/resolve_models.py --check
+
   test-linux:
+    if: ${{ !inputs.resolve_models }}
     # GPU-free tests: scene I/O, splat video format, media, model manager, job pipeline with
     # test-only fake workers, GUI offscreen and with Mesa OpenGL, the browser player.
     runs-on: ubuntu-latest
@@ -66,6 +74,7 @@ jobs:
           CHROME_PATH=$(which google-chrome) xvfb-run -a -s "-screen 0 1280x1024x24" python -m pytest -q tests/integration/test_player.py
 
   test-engines:
+    if: ${{ !inputs.resolve_models }}
     # The code of the engines (tests/engines) with the exact package versions that the app installs, on the CPU: random or
     # stand-in networks and synthetic scenes; no model weights.
     runs-on: ubuntu-latest
@@ -79,6 +88,7 @@ jobs:
       - run: python scripts/engine_tests.py --make build/engine-tests
 
   build-windows:
+    if: ${{ !inputs.resolve_models }}
     # Hosted runners have no NVIDIA GPU: this job proves packaging, launch and
     # error paths only. RTX 4080 gates are recorded in docs/status/gates.json.
     runs-on: windows-latest
@@ -114,7 +124,7 @@ jobs:
     # any other v* tag creates a DRAFT release. Both require docs/status/gates.json:
     # every mandatory gate must pass, or (release candidates only) carry an explicit waiver.
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
-    needs: [test-linux, test-engines, build-windows]
+    needs: [downloads, test-linux, test-engines, build-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
