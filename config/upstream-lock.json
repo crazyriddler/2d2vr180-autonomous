@@ -97,12 +97,12 @@
       "commit": "f03a9bf60d630801093edf096de03d92eeea46cd",
       "commit_date": "2026-12-24",
       "code_license": "Apache-2.0",
-      "model_license": "Apache-2.0 (mhr_model.pt, shipped with SAM 3D Body)",
+      "model_license": "Apache-2.0 (mhr_model.pt, shipped with SAM 3D Body; same SHA256 as in assets.zip of MHR's own release v1.0.1, compared 2026-12-26)",
       "category": "redistributable",
       "windows": "a TorchScript file, no native library",
       "vram": "n/a",
       "entry_point": "assets/mhr_model.pt of sam-3d-body",
-      "gpu_smoke_test": "not run with its weights: no graphics card in development; its official mesh was used to check workers/body_motion.py",
+      "gpu_smoke_test": "not run on a graphics card; the real file was run on the CPU through SAM 3D Body's own code (torch 2.8.0, 2026-12-26), and its official mesh was used to check workers/body_motion.py",
       "integration": "inside SAM 3D Body"
     },
     {

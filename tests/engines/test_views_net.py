@@ -294,6 +294,16 @@ def test_the_autoencoder(autoencoder):
         assert torch.equal(mine.decode(z * 3, until), out[:until])
 
 
+def test_the_released_autoencoder_fits_its_network(checkpoints):
+    from fdanyone.vendor.diffsynth.models.wan_video_vae import WanVideoVAE38
+
+    file = {k: torch.empty(v[1], device="meta") for k, v in checkpoints["wan22_vae"]["tensors"].items()}
+    with torch.device("meta"):
+        vae = WanVideoVAE38()
+    result = vae.load_state_dict(vae.state_dict_converter().from_civitai(file), strict=True, assign=True)
+    assert len(file) == 196 and not result.missing_keys and not result.unexpected_keys
+
+
 def test_the_autoencoder_in_parts(autoencoder, monkeypatch):
     theirs, mine = autoencoder
     z = torch.randn(48, 2, 40, 4)

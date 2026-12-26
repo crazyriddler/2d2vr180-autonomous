@@ -1,7 +1,7 @@
 # 2D2VR 3.0.0-rc1 — splats from the front, from 180° and from 360°
 
-Photo and video start again from zero: new methods, new models, new options. Of 2.0 stay the window, the results, the 3D viewer and the
-VR player, which have not changed.
+Photo and video start again from zero: new methods, new models, new options. The window, the results, the 3D viewer and the VR player are
+those of 2.0 and work as before.
 
 **Test version.** There was no graphics card where it was built. Installing, every step and all the code around the models are tested, on
 Windows too; the new models have **not** run yet with their real weights on an RTX 4080. Quality and times are still to be seen: if
