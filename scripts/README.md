@@ -11,6 +11,8 @@ Windows (CI: `windows-latest`); the Python helpers run anywhere.
 | `build.ps1` | PyInstaller build to `dist\2D2VR` + frozen smoke test |
 | `test.ps1` | pytest + frozen acceptance checks |
 | `acceptance.py` | GPU-free acceptance checks against a built CLI (error paths, VR player serving a splat and a splat video) |
+| `engine_tests.py` | the engines' tests with the exact package versions the app installs (CPU, no model weights) |
+| `ci_integration.py` | on a clean Windows: the packaged app installs both runtimes, the engine tests run inside them, one small model is downloaded and checked |
 | `package.ps1` | portable ZIP, Inno Setup installer, checksums, release manifest |
 | `install-test.ps1` | silent per-user install, run installed app without Python on PATH, acceptance, uninstall |
 | `release.ps1` | refuses to release unless `docs/status/gates.json` mandatory gates pass |

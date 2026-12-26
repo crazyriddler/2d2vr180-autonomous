@@ -1,8 +1,7 @@
-"""Backend adapter contract.
+"""What the application asks of an engine (a "backend").
 
-The GUI never imports research code. Each upstream project is wrapped by an
-adapter implementing prepare / can_run / estimate / run / export / cleanup,
-and heavy work runs in a worker subprocess inside the backend's runtime.
+The window never imports research code: an engine says whether it can run and how long it may take, and does the heavy work in
+worker processes inside its own runtime (run_worker).
 """
 
 from __future__ import annotations
@@ -78,6 +77,7 @@ class JobInput:
     work_dir: Path
     frames: list[Path] = field(default_factory=list)   # images handed to the backend
     fps: float | None = None
+    cuts: list[int] = field(default_factory=list)      # the frames of a video at which a new shot begins
 
 
 @dataclass
@@ -85,7 +85,6 @@ class BackendResult:
     backend: str
     scene_ply: Path | None = None
     splat: Path | None = None
-    obj: Path | None = None
     cameras: list[dict] = field(default_factory=list)
     metric_scale: bool = False
     provenance_note: str = ""
@@ -136,9 +135,7 @@ class Backend:
         if self.runtime_id and not ctx.runtimes.is_installed(self.runtime_id):
             missing_runtimes.append(self.runtime_id)
             reasons.append(f"runtime '{self.runtime_id}' not installed")
-        missing = [m for m in self.model_ids(options) if m not in ctx.models.entries
-                   or (not ctx.models.entries[m].extra.get("fetched_by_upstream")
-                       and not ctx.models.is_installed(m))]
+        missing = [m for m in self.model_ids(options) if m not in ctx.models.entries or not ctx.models.is_installed(m)]
         if missing:
             reasons.append("models not installed: " + ", ".join(missing))
         if hw is not None:
@@ -154,9 +151,6 @@ class Backend:
 
     def prepare(self, ctx: BackendContext, options: dict) -> None:
         for m in self.model_ids(options):
-            e = ctx.models.entries.get(m)
-            if e is None or e.extra.get("fetched_by_upstream"):
-                continue
             problems = ctx.models.verify(m, full_hash=False)
             if problems:
                 raise BackendUnavailable(f"model {m}: " + "; ".join(problems), code="model_missing")
@@ -180,17 +174,6 @@ class Backend:
     def run(self, inp: JobInput, ctx: BackendContext, options: dict, progress: ProgressFn,
             cancel: CancelFn) -> BackendResult:
         raise NotImplementedError
-
-    def export(self, result: BackendResult, destination: Path) -> list[Path]:
-        destination.mkdir(parents=True, exist_ok=True)
-        out = []
-        for p in (result.scene_ply, result.splat, result.obj, *(result.extra.get("files") or {}).values()):
-            if p and Path(p).exists():
-                tgt = destination / Path(p).name
-                if Path(p).resolve() != tgt.resolve():
-                    shutil.copy2(p, tgt)
-                out.append(tgt)
-        return out
 
     def cleanup(self, inp: JobInput) -> None:
         tmp = inp.work_dir / "tmp"

@@ -41,7 +41,6 @@ class RuntimeSpec:
     approx_size_gb: float | None = None
     status: str = "unverified"
     smoke_test: str = ""
-    network_at_inference: bool = False    # no runtime of 3.0 needs it
 
     @classmethod
     def from_dict(cls, d: dict) -> "RuntimeSpec":
@@ -136,9 +135,9 @@ class RuntimeManager:
                 "approx_size_gb": s.approx_size_gb, "manifest_status": s.status,
                 "smoke_test": rec.get("smoke_test"), "installed_at": rec.get("at")}
 
-    def worker_env(self, rid: str) -> dict[str, str]:
-        """Environment for worker subprocesses: keep every cache inside the app
-        directory and forbid implicit hub downloads unless a runtime needs them."""
+    def worker_env(self) -> dict[str, str]:
+        """Environment for worker subprocesses: every cache stays inside the app's folder, and hub downloads are forbidden (the
+        weights come from the model manager), so that what they do is provably local."""
         paths = app_paths()
         env = dict(os.environ)
         env["HF_HOME"] = str(paths.models / "hf-cache")
@@ -147,14 +146,9 @@ class RuntimeManager:
         env["PYTHONIOENCODING"] = "utf-8"
         if sys.platform != "win32":  # not supported by PyTorch on Windows (only prints a warning)
             env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+        env["HF_HUB_OFFLINE"] = env["TRANSFORMERS_OFFLINE"] = "1"
         env.pop("PYTHONPATH", None)
         env.pop("PYTHONHOME", None)
-        spec = self.specs.get(rid)
-        if spec is not None and not spec.network_at_inference:
-            # Weights are loaded from the model manager's directory: forbid hub access so
-            # that inference is provably local.
-            env["HF_HUB_OFFLINE"] = "1"
-            env["TRANSFORMERS_OFFLINE"] = "1"
         return env
 
     def install(self, rid: str, log: Callable[[str], None] = print,
@@ -208,7 +202,7 @@ class RuntimeManager:
         smoke = None
         if spec.smoke_test:
             r = subprocess.run([py, "-c", spec.smoke_test], capture_output=True, text=True, cwd=workers_dir(),
-                               env=self.worker_env(rid), creationflags=_NO_WINDOW)
+                               env=self.worker_env(), creationflags=_NO_WINDOW)
             smoke = {"ok": r.returncode == 0, "stdout": r.stdout[-500:], "stderr": r.stderr[-2000:],
                      "cuda": "cuda True" in r.stdout}
             log(f"smoke test: {'OK' if smoke['ok'] else 'FAILED'}\n{r.stderr[-2000:]}")
@@ -322,14 +316,12 @@ class RuntimeManager:
 
     def _copy_package(self, py: str, archive: dict, log, cancel) -> None:
         """Copies a Python package out of a commit archive, for projects that cannot be installed with pip or whose
-        packaging asks for much that is not needed here. 'subdir': the folder in the archive that holds the package."""
+        packaging asks for much that is not needed here."""
         import io
         import urllib.request
         import zipfile
 
         pkg = archive["copy_package"]
-        sub = archive.get("subdir", "").strip("/")          # e.g. "src" for a src-layout project
-        prefix = (sub + "/" if sub else "") + pkg + "/"
         r = subprocess.run([py, "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
                            capture_output=True, text=True, creationflags=_NO_WINDOW)
         if r.returncode != 0:
@@ -348,12 +340,9 @@ class RuntimeManager:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             for name in z.namelist():
                 parts = name.split("/", 1)
-                if len(parts) < 2 or not parts[1].startswith(prefix) or name.endswith("/"):
+                if len(parts) < 2 or not parts[1].startswith(pkg + "/") or name.endswith("/") or ".." in parts[1].split("/"):
                     continue
-                rel = parts[1][len(sub) + 1:] if sub else parts[1]
-                if ".." in rel.split("/"):
-                    continue
-                target = site / rel
+                target = site / parts[1]
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(z.read(name))
                 n += 1

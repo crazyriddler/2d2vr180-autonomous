@@ -154,7 +154,7 @@ class Run:
         lighter, began, python = list(lighter), time.time(), self.ctx.runtimes.python(rid)
         while True:
             try:
-                out = run_worker(python, SCRIPTS[stage], request, self.work, self.tell, self.cancel, env=self.ctx.runtimes.worker_env(rid),
+                out = run_worker(python, SCRIPTS[stage], request, self.work, self.tell, self.cancel, env=self.ctx.runtimes.worker_env(),
                                  log=self.log, progress_range=self.part[stage])
                 break
             except BackendError as e:
@@ -295,7 +295,7 @@ def front_request(run: Run, quality: str) -> dict:
                 **{k: p[k] for k in ("grid", "budget", "passes", "refine_steps", "colour_side")}}
     p = plans.FRONT_VIDEO[quality]
     return {**base, "mode": "video", "moge_path": run.moge("moge-3-vitl"), "frames": [str(f) for f in run.inp.frames],
-            "keyframe_interval": run.key_every(), "hidden_step": plans.HIDDEN_STEP,
+            "cuts": run.inp.cuts, "keyframe_interval": run.key_every(), "hidden_step": plans.HIDDEN_STEP,
             **{k: p[k] for k in ("grid", "moge_max_side", "refine_steps")}}
 
 

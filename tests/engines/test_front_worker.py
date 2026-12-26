@@ -201,6 +201,30 @@ def test_a_video_keeps_the_same_splats_and_does_not_breathe(engine):
     assert np.abs(got[7]["means"][front:][hid > 0.1][:, 2] - z[7].mean()).max() < 0.4
 
 
+def test_every_shot_of_a_video_is_measured_on_its_own(engine):
+    """Two shots with other colours and places: the depth of the first leaves no trace in the second."""
+    folder = engine.dir / "shots"
+    folder.mkdir()
+    files, truths = [], []
+    for i in range(12):
+        z, pic = world(H, W, -80 + 2 * i if i < 6 else 60 + 2 * i)
+        files.append(str(folder / f"{i}.png"))
+        Image.fromarray(pic if i < 6 else pic[:, :, [0, 2, 1]]).save(files[-1])
+        truths.append(z)
+    res, events = engine(mode="video", frames=files, cuts=[6], grid=20_000, keyframe_interval=30, moge_max_side=W)
+    assert [s["first"] for s in res["shots"]] == [0, 6] and res["frames"] == 12
+    got, _, keys = read_frames(res, 12)
+    followed = [json.load(open(os.path.join(res["outputs"]["frames_dir"], f"{i:06d}.bin.json")))["followed"] for i in range(12)]
+    assert keys == [i in (0, 6) for i in range(12)]                          # what follows a cut owes nothing to what was before
+    assert followed[6] == 0 and min(followed[1:6] + followed[7:]) > 0.5
+    gh, gw = res["grid"]
+    rows, cols = ((np.arange(n) + 0.5) / n * m for n, m in ((gh, H), (gw, W)))
+    for truth, sp in zip(truths, got):
+        z, _ = render({k: v[: gh * gw] for k, v in sp.items()}, F_PX * gw / W, gh, gw)
+        assert np.nanmedian(np.abs(z / truth[rows.astype(int)][:, cols.astype(int)] - 1)) < 0.02
+    assert any("from frame 7 on" in e.get("message", "") for e in events)
+
+
 def test_an_interrupted_video_goes_on_where_it_stopped(engine):
     frames = make_video(engine.dir)
     whole, _ = engine(mode="video", frames=frames, grid=H * W // 16, keyframe_interval=30, output_dir=str(

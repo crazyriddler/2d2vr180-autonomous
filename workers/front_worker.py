@@ -489,6 +489,7 @@ def video(req, device, torch):
 
     H, W = read_picture(frames[0]).shape[:2]
     size = grid_size(H, W, int(req.get("grid", 450_000)))
+    begins = [0, *(c for c in sorted(req.get("cuts") or []) if 0 < c < len(frames))]     # the first frame of every shot
     without = None
     if req.get("without"):
         from without import Without
@@ -502,10 +503,10 @@ def video(req, device, torch):
     outputs = {"frames_dir": fdir, "meta": meta_path}
     if without:
         outputs["original"] = os.path.join(out, "original.npz")
-    if meta.get("grid") != list(size):                   # one lens, one scale and one nearest point for the clip
-        first_missing(fdir, len(frames), keep=False)     # frames of another grid have other splats
-        pick = sorted({int(round(v)) for v in np.linspace(0, len(frames) - 1, min(8, len(frames)))})
-        progress(0.01, f"measuring the lens and the size of the world on {len(pick)} frames")
+
+    def shot(first, end, most):
+        """One lens, one scale and one nearest point for all the frames of a shot."""
+        pick = sorted({int(round(v)) for v in np.linspace(first, end - 1, min(most, end - first))})
         small = [fit_side(frame(i), side) for i in pick]
         fov = float(req.get("fov_x") or np.median([md.fov_of(md.moge_pass(moge, im, None, level, False, steps, device, torch)[3],
                                                                    im.shape[1]) for im in small]))
@@ -520,15 +521,25 @@ def video(req, device, torch):
             farther = np.median([times_as_far(s[0], d, ~without.hidden(i, *d.shape)) for i, s, d in zip(pick, seen, was)])
             np.savez(outputs["original"], frames=pick, depth=np.stack(was).astype(np.float32) * float(farther * scale))
             ppl.box = None
-        f_full = W / 2 / math.tan(math.radians(fov) / 2)
-        meta = {"grid": list(size), "fov_x": fov, "scale": scale, "near": near, "sky": sky,
-                "scale_from": "the people" if any(s[1]["count"] for s in seen) else "MoGe-3",
-                "camera": {"width": W, "height": H, "fx": f_full, "fy": f_full, "cx": W / 2, "cy": H / 2},
-                "quant": codec.default_quant(fov, math.degrees(2 * math.atan(H / 2 / f_full)))}
+        return {"first": first, "fov_x": fov, "scale": scale, "near": near, "sky": sky,
+                "scale_from": "the people" if any(s[1]["count"] for s in seen) else "MoGe-3"}
+
+    if meta.get("grid") != list(size) or [s["first"] for s in meta["shots"]] != begins:
+        first_missing(fdir, len(frames), keep=False)     # frames of another grid have other splats
+        shots = []
+        for a, b in zip(begins, [*begins[1:], len(frames)]):
+            progress(0.01 + 0.04 * len(shots) / len(begins), "measuring the lens and the size of the world")
+            shots.append(shot(a, b, max(3, 8 // len(begins))))
+            s = shots[-1]
+            log((f"the shot from frame {a + 1} on" if len(begins) > 1 else "the clip") +
+                f": lens {s['fov_x']:.1f}° across, the world's size ×{s['scale']:.3f} ({s['scale_from']})")
+        focal = [W / 2 / math.tan(math.radians(s["fov_x"]) / 2) for s in shots]
+        widest = min(focal)
+        meta = {"grid": list(size), "shots": shots,
+                "camera": {"width": W, "height": H, "fx": focal[0], "fy": focal[0], "cx": W / 2, "cy": H / 2},
+                "quant": codec.default_quant(max(s["fov_x"] for s in shots), math.degrees(2 * math.atan(H / 2 / widest)))}
         with open(meta_path, "w") as f:
             json.dump(meta, f)
-        log(f"the clip's lens: {fov:.1f}° across; the world's size ×{scale:.3f} ({meta['scale_from']})")
-    fov, scale, near = meta["fov_x"], meta["scale"], torch.tensor(meta["near"], device=device)
     gh, gw = size
     hstep = int(req.get("hidden_step", 3))
     yx = isn.pixel_grid(gh, gw, device)
@@ -548,6 +559,12 @@ def video(req, device, torch):
     try:
         # when resuming, the last finished frame is measured again so that the next one follows on from it
         for i in range(max(0, start - 1), len(frames)) if start < len(frames) else ():
+            here = max((s for s in meta["shots"] if s["first"] <= i), key=lambda s: s["first"])
+            fov, scale, near = here["fov_x"], here["scale"], torch.tensor(here["near"], device=device)
+            if i == here["first"]:                       # nothing of the shot before goes on in this one
+                steady.reset()
+                hold.reset()
+                ppl.box = None
             full = frame(i)
             img = fit_side(full, side)
             depth, info, weight, _ = measure(img, fov)
@@ -566,7 +583,7 @@ def video(req, device, torch):
                     slow = torch.maximum(slow, ((d.reshape(-1) - jump).abs() / 0.03).clamp(0, 1)[:, None])
                 return hold("depth", d.reshape(-1), slow).reshape(d.shape)
 
-            s = Surface(net, to_tensor(full, device, torch), measured, T(weight), f_px, size, torch, move, meta["sky"],
+            s = Surface(net, to_tensor(full, device, torch), measured, T(weight), f_px, size, torch, move, here["sky"],
                         settle)
             if i < start:
                 hold("raw", _raw(net, s, yx, torch), pace["p"])
@@ -580,7 +597,7 @@ def video(req, device, torch):
             band = fg.patches(torch.log(isn.placed(torch.exp(ld), near)), rgb, a, s.f, s.f, hstep, everywhere=True)
             arrays = [torch.cat([x, band[k]]).float().cpu().numpy() for k, x in
                       (("means", m), ("scales", scales), ("quats", quats), ("colors", col), ("opacity", op))]
-            writer.add(i, arrays, i == start or i % every == 0,
+            writer.add(i, arrays, i == start or i % every == 0 or i == here["first"],
                        {"people": info["count"], "steady": moved["scale"], "followed": moved["followed"],
                         "edges": round(s.edges, 4), "anchor": s.report.get("disagreement")})
             if info["count"] and not os.path.exists(sheet) or i == len(frames) - 1 and not os.path.exists(sheet):
@@ -593,8 +610,8 @@ def video(req, device, torch):
     finally:
         writer.close()
     emit("result", outputs=dict(outputs, relief=sheet if os.path.exists(sheet) else None),
-         frames=len(frames), count=count, camera=meta["camera"], quant=meta["quant"], scale=scale,
-         scale_from=meta["scale_from"], fov_x=fov, grid=list(size), vram_peak_mib=vram_peak_mib(torch))
+         frames=len(frames), count=count, camera=meta["camera"], quant=meta["quant"], shots=meta["shots"],
+         **{k: meta["shots"][0][k] for k in ("scale", "scale_from", "fov_x")}, grid=list(size), vram_peak_mib=vram_peak_mib(torch))
 
 
 def _raw(net, s, yx, torch):

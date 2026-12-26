@@ -305,7 +305,8 @@ def test_a_person_is_followed_within_one_shot(ctx, rtx4080, tmp_path):
     job, rep, _ = run_job(ctx, rtx4080, clip, coverage="half", video_start_s=1.7)
     assert rep["processing"]["video_start_s"] == pytest.approx(2.0, abs=0.07) and 29 <= rep["processing"]["frames"] <= 31
     job, rep, _ = run_job(ctx, rtx4080, clip, quality="preview")
-    assert rep["processing"]["frames"] == 60 and not any("changes shot" in w for w in rep["warnings"])
+    assert rep["processing"]["frames"] == 60 and rep["processing"]["shots"] == 2 and not any("changes shot" in w for w in rep["warnings"])
+    assert json.loads((job.dir / "work" / "front_worker_request.json").read_text())["cuts"] == [30]
 
 
 def test_a_person_from_a_video_in_their_scene(ctx, rtx4080, videos):

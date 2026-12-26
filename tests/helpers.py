@@ -23,7 +23,7 @@ class FakeRuntimes:
     def python(self, rid):
         return Path(sys.executable)
 
-    def worker_env(self, rid):
+    def worker_env(self):
         return dict(os.environ)
 
     def status(self, rid):

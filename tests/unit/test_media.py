@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from twod2vr.media import MediaError, classify_path, load_image, one_shot, parse_ffmpeg_probe, probe_video, still
+from twod2vr.media import MediaError, classify_path, find_cuts, load_image, one_shot, parse_ffmpeg_probe, probe_video, still
 
 
 def test_classify(tmp_path):
@@ -45,7 +45,7 @@ def test_a_still_of_a_video(videos, tmp_path):
     assert still(tmp_path / "bad.mp4") is None
 
 
-def test_only_one_shot_is_used(tmp_path):
+def test_cuts_are_found(tmp_path):
     from PIL import Image
 
     rng = np.random.default_rng(0)
@@ -57,13 +57,19 @@ def test_only_one_shot_is_used(tmp_path):
             out.append(tmp_path / f"{name}{i:03d}.jpg")
             Image.fromarray(x).save(out[-1], quality=92)
         return out
-    moving = [np.roll(a, 2 * i, 1) for i in range(20)]                  # the camera pans: one shot
-    assert one_shot(write("pan", moving)) == (0, 20)
-    assert one_shot(write("cut", moving + [np.roll(b, 2 * i, 1) for i in range(10)])) == (0, 20)
-    assert one_shot(write("late", moving[:4] + [np.roll(b, 2 * i, 1) for i in range(30)])) == (4, 34)        # it starts right before a cut
-    flash = moving[:10] + [np.full_like(a, 250)] + moving[11:]
-    assert one_shot(write("flash", flash)) == (0, 20)
-    assert one_shot(write("two", moving[:2])) == (0, 2)
+    pan, other = ([np.roll(x, 2 * i, 1) for i in range(20)] for x in (a, b))
+    assert find_cuts(write("pan", pan)) == []                           # the camera moves: one shot
+    assert find_cuts(write("cut", pan + other)) == [20]
+    assert find_cuts(write("three", pan + other + pan[::-1])) == [20, 40]
+    assert find_cuts(write("flash", pan[:10] + [np.full_like(a, 250)] + pan[11:])) == []
+    assert find_cuts(write("one", pan[:1])) == [] == find_cuts(write("two", pan[:2]))
+
+
+def test_only_one_shot_is_used():
+    assert one_shot(60, []) == (0, 60)
+    assert one_shot(60, [20, 40]) == (0, 20)
+    assert one_shot(60, [4, 40]) == (4, 40)                             # it starts right before a cut
+    assert one_shot(60, [4, 8]) == (8, 60)
 
 
 def test_corrupted_video(tmp_path):

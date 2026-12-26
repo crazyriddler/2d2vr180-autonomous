@@ -136,17 +136,7 @@ def test_copy_package_installs_subpackages_from_archive(tmp_path, monkeypatch):
     rm._copy_package(sys.executable, {"url": "https://x/archive/abc.zip", "copy_package": "net"}, lambda m: None, None)
     assert (site / "net" / "modules" / "layers.py").read_text() == "X = 1\n"
     assert not (site / "demo.py").exists() and not (site / "third_party").exists()
-    # the package of some projects is under src/
-    buf.seek(0)
-    buf.truncate()
-    with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("other-abc/src/other/__init__.py", "")
-        z.writestr("other-abc/src/other/network/vit.py", "Y = 2\n")
-        z.writestr("other-abc/tests/test_x.py", "")
-    rm._copy_package(sys.executable, {"url": "https://x/archive/abc.zip", "copy_package": "other", "subdir": "src"}, lambda m: None, None)
     monkeypatch.setattr(subprocess, "run", real_run)
-    assert (site / "other" / "network" / "vit.py").read_text() == "Y = 2\n"
-    assert not (site / "src").exists() and not (site / "tests").exists()
 
 
 def test_moved_data_folder_relinks_uv_python(tmp_path):

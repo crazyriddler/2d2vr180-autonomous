@@ -4,11 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       integration:
-        description: "Also run the real-model integration jobs (runtime install, model download, CPU inference)"
-        type: boolean
-        default: false
-      render_check:
-        description: "Install the Real 3D renderer runtime (prebuilt gsplat) with the packaged app and import its CUDA kernels"
+        description: "Also install both runtimes on Windows with the packaged app and run the engines' tests inside them (no models)"
         type: boolean
         default: false
       resolve_models:
@@ -69,6 +65,19 @@ jobs:
           pip install playwright==1.55.0
           CHROME_PATH=$(which google-chrome) xvfb-run -a -s "-screen 0 1280x1024x24" python -m pytest -q tests/integration/test_player.py
 
+  test-engines:
+    # The code of the engines (tests/engines) with the exact package versions that the app installs, on the CPU: random or
+    # stand-in networks and synthetic scenes; no model weights.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install uv
+      - run: python scripts/engine_tests.py --make build/engine-tests
+
   build-windows:
     # Hosted runners have no NVIDIA GPU: this job proves packaging, launch and
     # error paths only. RTX 4080 gates are recorded in docs/status/gates.json.
@@ -105,7 +114,7 @@ jobs:
     # any other v* tag creates a DRAFT release. Both require docs/status/gates.json:
     # every mandatory gate must pass, or (release candidates only) carry an explicit waiver.
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
-    needs: [test-linux, build-windows]
+    needs: [test-linux, test-engines, build-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -146,13 +155,12 @@ jobs:
           files: release/*
           body_path: docs/RELEASE_NOTES.md
 
-  # Real-model verification on GitHub's Windows runners (internet, no GPU): the packaged
-  # app installs its runtimes with the bundled uv, downloads the models through the model
-  # manager and runs real inference on the CPU.
-  integration-photo:
+  integration:
+    # A clean Windows with internet and without a graphics card: the packaged app installs its runtimes, the engines' tests run
+    # inside them, and the smallest model is downloaded and checked. No model runs.
     if: github.event_name == 'workflow_dispatch' && inputs.integration
     runs-on: windows-latest
-    timeout-minutes: 150
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -163,44 +171,15 @@ jobs:
         run: |
           ./scripts/bootstrap.ps1
           ./scripts/build.ps1
-      - name: Real 3D runtime and models (install, smoke test, download)
+      - name: Runtimes, engine tests and a model download
         shell: pwsh
         env:
-          TWOD2VR_HOME: D:\2d2vr-home
-        run: .venv\Scripts\python.exe scripts\ci_integration.py --app dist\2D2VR\2d2vr-cli.exe --runtime photo-cu128 --out D:\ci-out
+          TWOD2VR_HOME: C:\2d2vr-home
+        run: .venv\Scripts\python.exe scripts\ci_integration.py --app dist\2D2VR\2d2vr-cli.exe --out C:\ci-out
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: integration-photo
-          path: D:\ci-out\
-          if-no-files-found: warn
-
-  integration-render:
-    # rc8: the renderer runtime's prebuilt gsplat wheel resolves, installs and its compiled kernels import
-    # (no GPU needed to load them; no models)
-    if: github.event_name == 'workflow_dispatch' && (inputs.integration || inputs.render_check)
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Bootstrap and build
-        shell: pwsh
-        run: |
-          ./scripts/bootstrap.ps1
-          ./scripts/build.ps1
-      - name: Renderer runtime (install and import smoke test)
-        shell: pwsh
-        env:
-          TWOD2VR_HOME: D:\2d2vr-home
-        run: .venv\Scripts\python.exe scripts\ci_integration.py --app dist\2D2VR\2d2vr-cli.exe --runtime render-cu124 --out D:\ci-out
-      - name: Upload results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: integration-render
-          path: D:\ci-out\*
+          name: integration
+          path: C:\ci-out\*
           if-no-files-found: warn

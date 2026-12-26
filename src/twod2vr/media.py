@@ -169,20 +169,21 @@ def extract_frames_fps(path: Path, out_dir: Path, fps: float, max_frames: int,
     return frames
 
 
-def one_shot(frames: list[Path], shortest: int = 12) -> tuple[int, int]:
-    """The part of some consecutive frames that is one shot, without cuts: (first, last + 1). It starts where they do, unless
-    a cut comes at once (within ``shortest`` frames): then after it. A flash is not a cut."""
-    small = []
-    for p in frames:
+def find_cuts(frames: list[Path]) -> list[int]:
+    """Where a new shot begins in consecutive frames of a video: their numbers. A flash is not a cut."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def small(p):
         with Image.open(p) as im:
-            im.draft("L", (160, 160))                               # JPEG: decoded at an eighth of its size
-            small.append(np.asarray(im.convert("L").resize((64, 64), Image.BOX), np.float32))
-    n = len(small)
-    if n < 3:
-        return 0, n
-    change = lambda a, b: float(np.abs(small[a] - small[b]).mean())                                   # noqa: E731
+            im.draft("L", (64, 64))                                 # JPEG: decoded at an eighth of its size
+            return np.asarray(im.convert("L").resize((64, 64), Image.BOX), np.float32)
+
+    with ThreadPoolExecutor(8) as pool:
+        seen = list(pool.map(small, frames))
+    n = len(seen)
+    change = lambda a, b: float(np.abs(seen[a] - seen[b]).mean())                                     # noqa: E731
     steps = [change(i - 1, i) for i in range(1, n)]
-    much = max(20.0, 3.0 * (float(np.median(steps)) + 1.0))
+    much = max(20.0, 3.0 * (float(np.median(steps)) + 1.0)) if steps else 0.0
 
     def stays(i):
         """After the jump to frame i, things do not go back to how they were just before, nor were they so shortly before."""
@@ -190,13 +191,18 @@ def one_shot(frames: list[Path], shortest: int = 12) -> tuple[int, int]:
         return all(change(i - 1, j) > half for j in range(i + 1, min(i + 4, n))) and \
             all(change(j, i) > half for j in range(max(0, i - 4), i - 1))
 
-    cuts = [i for i in range(1, n) if steps[i - 1] > much and stays(i)]
+    return [i for i in range(1, n) if steps[i - 1] > much and stays(i)]
+
+
+def one_shot(count: int, cuts: list[int], shortest: int = 12) -> tuple[int, int]:
+    """The part of ``count`` frames that is a single shot: (first, last + 1). It starts where they do, unless a cut comes at
+    once (within ``shortest`` frames): then after it."""
     first = 0
     for c in cuts:
         if c - first >= shortest:
             return first, c
         first = c
-    return first, n
+    return first, count
 
 
 AUDIO_MIME = {".webm": "audio/webm; codecs=opus", ".m4a": "audio/mp4"}

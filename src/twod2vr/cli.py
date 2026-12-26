@@ -65,9 +65,7 @@ def cmd_models(a) -> int:
         for mid in mm.entries:
             s = mm.status(mid)
             size = f"{s['size_bytes'] / 2**30:.2f} GiB" if s["size_bytes"] else "size unknown"
-            mark = "[x]" if s["installed"] else ("[~]" if mm.entries[mid].extra.get("fetched_by_upstream") else "[ ]")
-            print(f"{mark} {mid:<22} {size:<14} {s['license']}")
-        print("[~] = fetched by its backend runtime on first use")
+            print(f"{'[x]' if s['installed'] else '[ ]'} {mid:<22} {size:<14} {s['license']}")
         return 0
     if not a.model:
         print("model id required", file=sys.stderr)
@@ -77,9 +75,6 @@ def cmd_models(a) -> int:
         if e is None:
             print(f"unknown model {a.model}", file=sys.stderr)
             return 2
-        if e.extra.get("fetched_by_upstream"):
-            print(f"{a.model} is fetched by its backend runtime on first use; nothing to download here.")
-            return 0
         print(f"Model:   {e.display_name}\nSource:  {e.source}\nLicense: {e.license}\n         {e.license_url}\n"
               f"Commercial use: {e.commercial_use}   Redistributable: {e.redistributable}")
         if not mm.license_accepted(a.model):

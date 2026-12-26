@@ -39,7 +39,7 @@ def draw(ctx, ply: Path, scene: GaussianScene, cams: list[dict], work: Path, scr
         if not ctx.runtimes.is_installed(RENDERER):
             raise BackendError("the renderer is not installed")
         run_worker(ctx.runtimes.python(RENDERER), script, {"ply": str(ply), "views": cams, "out_dir": str(work / "sheet"), "batch": 6},
-                   work, lambda v, m: None, lambda: False, env=ctx.runtimes.worker_env(RENDERER), timeout_s=600)
+                   work, lambda v, m: None, lambda: False, env=ctx.runtimes.worker_env(), timeout_s=600)
         out = []
         for i in range(len(cams)):
             with np.load(work / "sheet" / f"view_{i:06d}.npz") as z:

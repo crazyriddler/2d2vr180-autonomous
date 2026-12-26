@@ -25,8 +25,8 @@ import numpy as np
 from . import __version__, plans
 from .backends.base import Backend, BackendContext, BackendError, BackendResult, JobCancelled, JobInput
 from .hardware import HardwareReport, probe
-from .media import (MediaError, classify_path, exif_hfov_deg, extract_audio, extract_frames_fps, find_ffmpeg,
-                    load_image, one_shot, probe_video)
+from .media import (MediaError, classify_path, exif_hfov_deg, extract_audio, extract_frames_fps, find_cuts,
+                    find_ffmpeg, load_image, one_shot, probe_video)
 from .paths import app_paths, config_dir
 from .selector import select
 
@@ -255,18 +255,22 @@ class JobRunner:
                 inp.frames = extract_frames_fps(job.input, frames_dir, fps, max(1, int(round(secs * fps))),
                                                 max_side=side, start_s=start, ext="jpg")
                 inp.fps = fps
-                if opts.coverage != "front":            # the same person must be followed from the first frame to the last
-                    first, end = one_shot(inp.frames)
+                inp.cuts = find_cuts(inp.frames)
+                if opts.coverage == "front":
+                    if inp.cuts:
+                        log(f"the video changes shot {len(inp.cuts)} times; each shot is measured on its own")
+                elif inp.cuts:                          # the same person must be followed from the first frame to the last
+                    first, end = one_shot(len(inp.frames), inp.cuts)
                     if end - first < len(inp.frames):
                         warnings.append(f"The video changes shot there: only the {(end - first) / fps:.1f} s from {start + first / fps:.1f} s "
                                         "on, which are one shot, were used.")
                         log(warnings[-1])
-                        inp.frames, start = inp.frames[first:end], start + first / fps
+                        inp.frames, inp.cuts, start = inp.frames[first:end], [], start + first / fps
                 used = len(inp.frames) / fps
                 audio_path = extract_audio(job.input, job.dir / "audio", start, used)
                 report["processing"] = {"video_fps": fps, "video_start_s": round(start, 3),
                                         "video_seconds": round(used, 3), "frames": len(inp.frames),
-                                        "audio": audio_path is not None}
+                                        "shots": len(inp.cuts) + 1, "audio": audio_path is not None}
                 if dur and (start > 0.05 or start + used < dur - 0.5):
                     log(f"using {used:.1f} s of the {dur:.1f} s video (from {start:.1f} s)")
                 if opts.coverage != "front" and opts.video_fps and abs(opts.video_fps - fps) > 0.1:
@@ -309,7 +313,7 @@ class JobRunner:
                 raise BackendError("Backend produced an empty scene.", code="empty_output")
             report["coverage"] = {"by_splat": scene.coverage(), "note": result.provenance_note}
             outputs: dict = {"scene_ply": str(result.scene_ply), "splat": str(result.splat) if result.splat else None,
-                             "obj": str(result.obj) if result.obj else None, "gaussians": len(scene),
+                             "gaussians": len(scene),
                              "metric_scale": scene.metric_scale, **(result.extra.get("files") or {})}
             if result.extra.get("splv"):
                 outputs.update(splv=result.extra["splv"], frames=result.extra.get("frames"),

@@ -63,7 +63,6 @@
       "status": "torch 2.4.1+cu124 with gsplat 1.5.3+pt24cu124 ran on the RTX 4080 with 2.0",
       "archives_no_deps": [],
       "smoke_test": "import torch, plyfile, PIL; from gsplat import csrc; from gsplat import rasterization; print('cuda', torch.cuda.is_available())",
-      "network_at_inference": false,
       "lock": "locks/render-cu124.txt",
       "local_versions": {
         "torch": "+cu124",
