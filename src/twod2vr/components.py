@@ -68,11 +68,11 @@ def for_targets(targets: list[str]) -> list[Component]:
 def component_status(ctx: BackendContext, c: Component) -> dict:
     if c.kind == "runtime":
         st = ctx.runtimes.status(c.target)
-        return {"installed": st["installed"], "size_gb": st.get("approx_size_gb"), "license": "various (see notices)",
+        return {"installed": st["installed"], "update": st.get("update", False), "size_gb": st.get("approx_size_gb"), "license": "various (see notices)",
                 "license_url": "", "commercial_use": None, "detail": st.get("manifest_status", "")}
     st = ctx.models.status(c.target)
     size = st["size_bytes"] / 1e9 if st["size_bytes"] else None
-    return {"installed": st["installed"], "size_gb": size, "license": st["license"], "license_url": st["license_url"],
+    return {"installed": st["installed"], "update": False, "size_gb": size, "license": st["license"], "license_url": st["license_url"],
             "commercial_use": st["commercial_use"], "detail": st.get("notes", "")}
 
 

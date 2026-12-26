@@ -1,6 +1,8 @@
 """Engine tests: the neural code of the workers with random weights, on the CPU. They need PyTorch and the pinned
 upstream packages (config/runtime-manifest.json), so they run in the CI job 'test-engines' and wherever those are
-importable; elsewhere they are skipped. No model weights are used."""
+importable; elsewhere they are skipped. No model weights are used.
+
+With TWOD2VR_IMAGINARY_CARD set, the engines go through the branches of a graphics card that is not there (imaginary_card.py)."""
 
 import gzip
 import importlib.util
@@ -12,8 +14,23 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "workers"))
+sys.path[:0] = [str(ROOT / "workers"), str(ROOT / "tests" / "engines")]
 collect_ignore_glob = [] if importlib.util.find_spec("torch") else ["test_*.py"]
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "ram_only: says nothing about a graphics card")
+    if os.environ.get("TWOD2VR_IMAGINARY_CARD"):
+        import imaginary_card
+
+        config.imaginary_card = imaginary_card.card()               # until the end of the session
+        config.imaginary_card.__enter__()
+
+
+def pytest_collection_modifyitems(config, items):
+    if hasattr(config, "imaginary_card"):
+        config.hook.pytest_deselected(items=[i for i in items if i.get_closest_marker("ram_only")])
+        items[:] = [i for i in items if not i.get_closest_marker("ram_only")]
 
 
 def pytest_sessionfinish(session):

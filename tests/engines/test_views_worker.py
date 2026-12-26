@@ -20,6 +20,7 @@ import pictures  # noqa: E402
 import views_net  # noqa: E402
 import views_worker as W  # noqa: E402
 from _protocol import BadInput  # noqa: E402
+from imaginary_card import DEV  # noqa: E402
 
 
 def prepare(folder, n, coverage):
@@ -55,7 +56,7 @@ def networks(monkeypatch):
         def __call__(self, frames):
             last = frames[torch.tensor([0] + list(range(4, len(frames), 4)))]          # the last picture of each instant
             ink = torch.nn.functional.max_pool2d((last.amax(-1) > 60).float()[None], 8)  # (1,f,160,88)
-            return torch.nn.functional.max_pool2d(ink, 9, 1, 4)                         # someone around those lines
+            return torch.nn.functional.max_pool2d(ink, 9, 1, 4).cpu()                         # someone around those lines
 
         def empty(self, frames):
             return torch.zeros(1, (frames - 1) // 4 + 1, 160, 88)
@@ -126,7 +127,7 @@ def request(folder, clip):
 
 def test_a_clip_seen_from_everywhere(tmp_path, networks):
     rig = prepare(tmp_path, 6, (12, [15], 360))
-    W.make(request(tmp_path, 9), torch.device("cpu"), None, torch)
+    W.make(request(tmp_path, 9), torch.device(DEV), None, torch)
     # six proposals from the film alone; then the plan, with four of them as references and groups that change
     (count, given, routes), (count2, given2, routes2) = networks["denoise"]
     assert (count, given, routes) == (6, 1, [((0, 1, 2, 3, 4, 5),)] * 4)
@@ -139,14 +140,14 @@ def test_a_clip_seen_from_everywhere(tmp_path, networks):
     assert [v["id"] for v in views] == [c["id"] for c in rig["targets"]] and all(v["good"] for v in views)
     # each file shows its own camera and frame: what that camera drew of that frame, and no other camera did
     points = np.load(tmp_path / "body.npz")["points"]
-    encoder = views_net.SkeletonEncoder("", "cpu")
+    encoder = views_net.SkeletonEncoder("", DEV)
     for v, frame in ((0, 0), (3, 4), (7, 4), (11, 0)):
         rgb, alpha = pictures.load_cutout(str(tmp_path / "views" / f"{v:02d}" / f"{frame:04d}"))
         assert rgb.shape == (1280, 704, 3) and np.abs(rgb[alpha == 255].mean(0) - [200, 120, 80]).max() < 6
         far = cv2.dilate((alpha > 0).astype(np.uint8), np.ones((41, 41), np.uint8)) == 0
         assert far.mean() > 0.3 and rgb[far].max() < 4                       # nothing is kept far from the person
         with ThreadPoolExecutor(2) as pool:
-            drawn = [encoder(W.drawings(points, c, 1.8, [frame], "cpu", torch, pool))[0, 0].numpy() > 0.5 for c in rig["targets"]]
+            drawn = [encoder(W.drawings(points, c, 1.8, [frame], DEV, torch, pool))[0, 0].numpy() > 0.5 for c in rig["targets"]]
         fit = [matte.overlap(alpha[4::8, 4::8] > 127, d) for d in drawn]
         assert fit[v] > 0.98 and sorted(fit)[-2] < 0.9, (v, frame, np.round(fit, 2))
     values = [p for p, _ in networks["progress"]]
@@ -156,7 +157,7 @@ def test_a_clip_seen_from_everywhere(tmp_path, networks):
 def test_a_photo_is_taken_at_one_instant(tmp_path, networks, monkeypatch):
     prepare(tmp_path, 1, (6, [15], 180))
     monkeypatch.setattr(W, "stillest", lambda latents, torch: 5)
-    W.make(request(tmp_path, 33), torch.device("cpu"), None, torch)
+    W.make(request(tmp_path, 33), torch.device(DEV), None, torch)
     assert [d[:2] for d in networks["denoise"]] == [(6, 1)] and networks["decode"] == [21] * 6
     res = networks["results"][-1]
     assert res["usable"] and res["frames"] == 1 and res["report"]["still_photo_moved"] == 0
@@ -167,24 +168,24 @@ def test_an_interrupted_run_keeps_the_views_it_drew(tmp_path, networks):
     prepare(tmp_path, 1, (6, [15], 180))
     networks["fail"] = True
     with pytest.raises(RuntimeError, match="lights"):
-        W.make(request(tmp_path, 33), torch.device("cpu"), None, torch)
+        W.make(request(tmp_path, 33), torch.device(DEV), None, torch)
     assert (tmp_path / "latents.pt").exists() and len(networks["denoise"]) == 1
     networks["fail"] = False
-    W.make(request(tmp_path, 33), torch.device("cpu"), None, torch)
+    W.make(request(tmp_path, 33), torch.device(DEV), None, torch)
     assert len(networks["denoise"]) == 1 and networks["results"][-1]["usable"]
     # another seed is another result
     networks["fail"] = True
     with pytest.raises(RuntimeError):
-        W.make({**request(tmp_path, 33), "seed": 8}, torch.device("cpu"), None, torch)
+        W.make({**request(tmp_path, 33), "seed": 8}, torch.device(DEV), None, torch)
     networks["fail"] = False
-    W.make(request(tmp_path, 33), torch.device("cpu"), None, torch)
+    W.make(request(tmp_path, 33), torch.device(DEV), None, torch)
     assert len(networks["denoise"]) == 3
 
 
 def test_views_without_the_person_are_told(tmp_path, networks):
     prepare(tmp_path, 1, (6, [15], 180))
     networks["spoil"] = {1, 2, 4}
-    W.make(request(tmp_path, 33), torch.device("cpu"), None, torch)
+    W.make(request(tmp_path, 33), torch.device(DEV), None, torch)
     res = networks["results"][-1]
     assert not res["usable"] and res["report"]["good_views"] == 3
     picture = pictures.read_picture(res["outputs"]["sheet"]).astype(int)            # those that cannot be trusted have a red frame
@@ -221,7 +222,7 @@ def test_the_relief_of_the_pictures_is_measured(tmp_path, networks, monkeypatch)
         pictures.save_jpg(str(front / f"{f:04d}.jpg"), np.full((900, 500, 3), 90, np.uint8))
         pictures.save_png(str(front / f"{f:04d}.png"), a)
     given = round_things(monkeypatch)
-    W.make({**request(tmp_path, 13), "human_pointmap": "x", "front_dir": str(front)}, torch.device("cpu"), None, torch)
+    W.make({**request(tmp_path, 13), "human_pointmap": "x", "front_dir": str(front)}, torch.device(DEV), None, torch)
     res = networks["results"][-1]
     # the film more often than the views; the frame at rest (the last one) always; nothing of the view that failed
     made = {p.name: sorted(int(q.stem) for q in p.iterdir()) for p in (tmp_path / "relief").iterdir()}
@@ -239,7 +240,7 @@ def test_without_the_relief_there_are_still_views(tmp_path, networks, monkeypatc
     import human_geometry as hg
 
     monkeypatch.setattr(hg, "load", lambda *a: (_ for _ in ()).throw(FileNotFoundError("no such model")))
-    W.make({**request(tmp_path, 33), "human_pointmap": "x", "front_dir": str(tmp_path)}, torch.device("cpu"), None, torch)
+    W.make({**request(tmp_path, 33), "human_pointmap": "x", "front_dir": str(tmp_path)}, torch.device(DEV), None, torch)
     res = networks["results"][-1]
     assert res["usable"] and res["outputs"]["relief_dir"] is None and res["report"]["reliefs"] == 0
 

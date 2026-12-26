@@ -72,6 +72,25 @@ def test_runtime_manager_state(tmp_path):
     assert not rm.is_installed("photo-cu128")
 
 
+def test_an_engine_of_an_earlier_version_only_needs_a_small_update(tmp_path):
+    from twod2vr.runtimes import UPDATE_GB, RuntimeManager, load_runtime_manifest
+
+    rm, rid = RuntimeManager(tmp_path, load_runtime_manifest()), "photo-cu128"
+    full = rm.status(rid)
+    assert not full["installed"] and not full["update"] and full["approx_size_gb"] > 5
+    rm.python(rid).parent.mkdir(parents=True)
+    rm.python(rid).write_text("")
+    (rm.env_dir(rid) / "installed.json").write_text(json.dumps({"spec_fingerprint": "of 2.0"}))
+    lock = rm.env_dir(rid) / "requirements.lock.txt"
+    lock.write_text("\n".join([*rm.lock_lines(rid)[3:], "transformers==4.46.3"]))
+    old = rm.status(rid)
+    assert not old["installed"] and old["update"] and old["approx_size_gb"] == UPDATE_GB < 0.5
+    lock.write_text("torch==2.4.1+cu124\ntorchvision==0.19.1+cu124")                 # another PyTorch: all of it again
+    assert not rm.status(rid)["update"] and rm.status(rid)["approx_size_gb"] == full["approx_size_gb"]
+    (rm.env_dir(rid) / "installed.json").write_text(json.dumps({"spec_fingerprint": rm._fingerprint(rid)}))
+    assert rm.status(rid)["installed"] and not rm.status(rid)["update"]
+
+
 def test_low_disk_job_failure(ctx, rtx4080, photo):
     from twod2vr.jobs import Job, JobOptions, JobRunner
 

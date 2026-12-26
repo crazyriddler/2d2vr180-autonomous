@@ -7,6 +7,7 @@ import pytest
 torch = pytest.importorskip("torch")
 dit = pytest.importorskip("fdanyone.vendor.diffsynth.models.wan_video_dit")
 
+from imaginary_card import DEV  # noqa: E402
 import views_net as V  # noqa: E402
 
 SIZE = dict(MODEL_DIM=48, FFN_DIM=80, FREQUENCY_DIM=16, TEXT_DIM=20, NUM_HEADS=2, NUM_LAYERS=4, LATENT_CHANNELS=6)
@@ -63,7 +64,7 @@ def released(net, pose, d, timestep):
 def test_the_same_result_as_the_released_network(small, sources):
     net, pose, files = small
     d = inputs(sources)
-    mine = V.Views(files[0], None, "cpu", dtype=torch.float32)
+    mine = V.Views(files[0], None, DEV, dtype=torch.float32)
     with torch.inference_mode():
         got = mine.predict(d["latents"], d["sources"], d["context"], d["features"], d["empty"], 625.0)
     want = released(net, pose, d, 625.0)
@@ -76,9 +77,9 @@ def test_the_pieces_do_not_change_the_result(small, monkeypatch):
     d = inputs(5)
     run = lambda net: net.predict(d["latents"], d["sources"], d["context"], d["features"], d["empty"], 1000.0)  # noqa: E731
     with torch.inference_mode():
-        whole = run(V.Views(files[0], None, "cpu", dtype=torch.float32))
+        whole = run(V.Views(files[0], None, DEV, dtype=torch.float32))
         monkeypatch.setattr(V, "TOKENS", 24)
-        pieces = run(V.Views(files[0], None, "cpu", dtype=torch.float32))
+        pieces = run(V.Views(files[0], None, DEV, dtype=torch.float32))
     assert (whole - pieces).abs().max() < 2e-5 * whole.abs().max()
 
 
@@ -87,7 +88,7 @@ def test_blocks_waiting_in_system_memory(small):
     d, said = inputs(5), []
     run = lambda net: net.predict(d["latents"], d["sources"], d["context"], d["features"], d["empty"], 1000.0)  # noqa: E731
     with torch.inference_mode():
-        whole = V.Views(files[0], files[1], "cpu", dtype=torch.float32)
+        whole = V.Views(files[0], files[1], DEV, dtype=torch.float32)
         assert not whole.waiting
         want = run(whole)
         whole.work_bytes = lambda: 0
@@ -95,7 +96,7 @@ def test_blocks_waiting_in_system_memory(small):
         other = sum(p.numel() * 4 for p in whole.net.parameters())
         V_work, V.Views.work_bytes = V.Views.work_bytes, lambda self: 0
         try:
-            some = V.Views(files[0], files[1], "cpu", budget=other + 3 * size, dtype=torch.float32, log=said.append)
+            some = V.Views(files[0], files[1], DEV, budget=other + 3 * size, dtype=torch.float32, log=said.append)
         finally:
             V.Views.work_bytes = V_work
         assert sorted(some.waiting) == [2, 3] and "2 of 4 blocks" in said[0]
@@ -129,7 +130,7 @@ def test_the_adapter_is_added_as_released(small):
 
     net, _, files = small
     fuse_turbo_lora(net, files[1])
-    mine = V.Views(files[0], files[1], "cpu", dtype=torch.float32)
+    mine = V.Views(files[0], files[1], DEV, dtype=torch.float32)
     state = {**mine.net.state_dict(), **{f"blocks.{i}.{k}": v for i, b in enumerate(mine.blocks) for k, v in b.state_dict().items()}}
     theirs = net.state_dict()
     assert state.keys() == theirs.keys()
@@ -139,7 +140,7 @@ def test_the_adapter_is_added_as_released(small):
 def test_out_of_memory_moves_blocks_and_repeats(small, monkeypatch):
     _, _, files = small
     d, said = inputs(1), []
-    mine = V.Views(files[0], files[1], "cpu", dtype=torch.float32, log=said.append)
+    mine = V.Views(files[0], files[1], DEV, dtype=torch.float32, log=said.append)
     args = d["latents"], d["sources"], d["context"], d["features"], d["empty"], 0
     want = mine.advance(*args)
     real, failures = V.run_block, iter([True, True] + [False] * 100)
@@ -170,7 +171,7 @@ def test_the_whole_trajectory(small):
                            freeze_after_one_cycle=profile.freeze_tcr_after_one_cycle)
     d = inputs(5)
     features = torch.randn(12, 7, FRAMES, ROWS // 2, COLS // 2)
-    mine = V.Views(files[0], None, "cpu", dtype=torch.float32)
+    mine = V.Views(files[0], None, DEV, dtype=torch.float32)
     start = mine.noise(12, 42, frames=4 * FRAMES - 3, height=ROWS * 16, width=COLS * 16)
     assert torch.equal(start, torch.randn(12, 6, FRAMES, ROWS, COLS, generator=torch.Generator().manual_seed(42)))
     ticks = []
@@ -216,11 +217,12 @@ def test_released_names_and_shapes(checkpoints, same_weights):
     assert checkpoints["4danyone_prompt"]["tensors"]["context"][1] == [1, 512, 4096]
 
 
+@pytest.mark.ram_only
 def test_memory_of_a_step():
     """Eight videos of 121 frames at 1280 x 704: what the card holds besides the weights."""
     from torch._subclasses.fake_tensor import FakeTensorMode
 
-    from imaginary_card import Peak
+    from peak_memory import Peak
 
     with FakeTensorMode(allow_non_fake_inputs=True):
         with torch.device("meta"):
@@ -228,7 +230,7 @@ def test_memory_of_a_step():
             net.blocks = net.blocks[:2]
             project = torch.nn.Conv3d(256, 3072, 1).to(torch.bfloat16)
         mine = V.Views.__new__(V.Views)
-        mine.torch, mine.device, mine.dtype, mine.item, mine.dim = torch, torch.device("cpu"), torch.bfloat16, 2, 3072
+        mine.torch, mine.device, mine.dtype, mine.item, mine.dim = torch, torch.device(DEV), torch.bfloat16, 2, 3072
         mine.net, mine.blocks, mine.waiting = net.to_empty(device="cpu"), net.blocks, {}
         mine.project, mine.project_scale = project.to_empty(device="cpu"), torch.empty(1, dtype=torch.bfloat16)
         mine.freqs = dit.precompute_freqs_cis_3d(128)
@@ -250,7 +252,7 @@ def test_skeleton_features(tmp_path):
     torch.nn.init.normal_(net.final_proj.weight, std=0.02)
     save_file({f"pose_encoder.{k}": v for k, v in net.state_dict().items()}, str(tmp_path / "m.safetensors"))
     videos = torch.randint(0, 256, (2, 9, 64, 96, 3), dtype=torch.uint8)
-    mine = V.SkeletonEncoder(tmp_path / "m.safetensors", "cpu", dtype=torch.float32)
+    mine = V.SkeletonEncoder(tmp_path / "m.safetensors", DEV, dtype=torch.float32)
     got = [mine(v) for v in videos] + [mine.empty(9, 64, 96)]
     assert got[0].shape == (256, 3, 2, 3)
 
@@ -274,7 +276,7 @@ def autoencoder(monkeypatch, tmp_path):
     for block in (theirs.model.encoder.middle[1], theirs.model.decoder.middle[1]):
         torch.nn.init.normal_(block.proj.weight, std=0.1)
     torch.save({k.removeprefix("model."): v for k, v in theirs.state_dict().items()}, tmp_path / "vae.pth")
-    return theirs, V.Autoencoder(tmp_path / "vae.pth", "cpu", dtype=torch.float32)
+    return theirs, V.Autoencoder(tmp_path / "vae.pth", DEV, dtype=torch.float32)
 
 
 def test_the_autoencoder(autoencoder):
@@ -324,18 +326,19 @@ def test_the_autoencoder_in_parts(autoencoder, monkeypatch):
     assert (mine.decode(z).float() - whole).abs().mean() < 1 and mine.parts == 2
 
 
+@pytest.mark.ram_only
 def test_memory_of_the_autoencoder():
     from fdanyone.vendor.diffsynth.models.wan_video_vae import WanVideoVAE38
     from torch._subclasses.fake_tensor import FakeTensorMode
 
-    from imaginary_card import Peak
+    from peak_memory import Peak
 
     with FakeTensorMode(allow_non_fake_inputs=True):
         with torch.device("meta"):
             vae = WanVideoVAE38().to(torch.bfloat16)
         vae.to_empty(device="cpu").scale = [torch.empty(48), torch.empty(48)]
         mine = V.Autoencoder.__new__(V.Autoencoder)
-        mine.torch, mine.device, mine.dtype, mine.vae, mine.net = torch, torch.device("cpu"), torch.bfloat16, vae, vae.model
+        mine.torch, mine.device, mine.dtype, mine.vae, mine.net = torch, torch.device(DEV), torch.bfloat16, vae, vae.model
         held = []
         for parts in (1, 2, 4):
             mine.parts = parts

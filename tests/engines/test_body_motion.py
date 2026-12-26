@@ -1,6 +1,7 @@
 """Splats that move with the body: the handles on the skin, hanging points from them, and the learned corrections."""
 
 import body_motion as bm
+from imaginary_card import DEV
 import numpy as np
 import people
 import pytest
@@ -48,11 +49,11 @@ def test_the_corrections_are_smooth_in_time():
 
 def test_points_follow_the_skin(clip):
     surface, _, data = clip
-    motion, skin = bm.Motion(data, "cpu", torch), torch.tensor(surface, dtype=torch.float32)
+    motion, skin = bm.Motion(data, DEV, torch), torch.tensor(surface, dtype=torch.float32, device=DEV)
     x = skin[0]
     nodes, weights, home, far = motion.bind(x, x, 0)
     assert far.max() < 1e-3 and torch.allclose(weights.sum(1), torch.ones(len(x)))
-    q, turns = torch.tensor([[1.0, 0, 0, 0]]).expand(len(x), 4), []
+    q, turns = torch.tensor([[1.0, 0, 0, 0]], device=DEV).expand(len(x), 4), []
     for f in (0, 4, 8):
         place, turn, _ = motion.at(f)
         moved, spun = motion.carry(home, q, nodes, weights, place, turn)
@@ -84,10 +85,10 @@ def test_a_hand_on_the_leg_stays_a_hand(clip):
 
 def test_corrections_reach_the_splats(clip):
     surface, _, data = clip
-    motion = bm.Motion(data, "cpu", torch)
-    x = torch.tensor(surface[4], dtype=torch.float32)
+    motion = bm.Motion(data, DEV, torch)
+    x = torch.tensor(surface[4], dtype=torch.float32, device=DEV)
     nodes, weights, home, _ = motion.bind(x, x, 4)
-    q = torch.tensor([[1.0, 0, 0, 0]]).expand(len(x), 4)
+    q = torch.tensor([[1.0, 0, 0, 0]], device=DEV).expand(len(x), 4)
     before, _ = motion.carry(home, q, nodes, weights, *motion.at(4)[:2])
     # everything one centimetre to the side: no strain, and only where asked
     with torch.no_grad():
@@ -112,8 +113,8 @@ def test_corrections_reach_the_splats(clip):
 def test_a_photo_is_a_clip_of_one_frame():
     surface, faces = people.skin(people.skeleton())
     data = bm.handles(surface[None], faces, count=100)
-    motion = bm.Motion(data, "cpu", torch)
+    motion = bm.Motion(data, DEV, torch)
     assert motion.frames == 1 and all(len(v) == 1 for v in motion.learned.values())
-    x = torch.tensor(surface, dtype=torch.float32) * 1.05
-    nodes, weights, home, _ = motion.bind(x, torch.tensor(surface, dtype=torch.float32), 0)
+    x = torch.tensor(surface, dtype=torch.float32, device=DEV) * 1.05
+    nodes, weights, home, _ = motion.bind(x, torch.tensor(surface, dtype=torch.float32, device=DEV), 0)
     assert torch.allclose(home, x, atol=1e-5)

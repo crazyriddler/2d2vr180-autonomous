@@ -88,6 +88,27 @@ def test_the_banner_offers_what_the_choice_needs(window, monkeypatch):
     assert "Idol" in w.create.banner.text() and "4DAnyone" not in w.create.banner.text()
 
 
+def test_an_engine_of_an_earlier_version_asks_for_little(window, qapp):
+    """Coming from 2.0 the main engine is there and PyTorch does not change: 0.1 GB, not 5.5."""
+    import json
+    import re
+
+    w, rid = window, "photo-cu128"
+    rm = w.ctx.runtimes
+    _choose(w, coverage="front")
+    asks = lambda: float(re.search(r"([\d.]+) GB to download", w.create.banner.text()).group(1))              # noqa: E731
+    before = asks()
+    rm.python(rid).parent.mkdir(parents=True)
+    rm.python(rid).write_text("")
+    (rm.env_dir(rid) / "requirements.lock.txt").write_text("\n".join(rm.lock_lines(rid)))
+    (rm.env_dir(rid) / "installed.json").write_text(json.dumps({"spec_fingerprint": "of 2.0"}))
+    w.create.update_banner()
+    w.components.refresh()
+    card = w.components.cards["engine-photo"]
+    assert "Main engine (update)" in w.create.banner.text() and before - asks() > 5
+    assert card.install.text() == "Update" and card.install.isEnabled() and card.remove.isEnabled() and "small update" in card.info.text()
+
+
 def test_the_choices_explain_themselves_and_are_kept(window, app_home):
     from twod2vr import plans
 

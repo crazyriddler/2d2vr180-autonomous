@@ -18,6 +18,9 @@ Legend: ✅ done and tested here · 🟡 made and tested with stand-ins, not yet
   measured; without a floor the viewer cannot find it)
 - ✅ Old engines, their models and options removed; downloads of older versions can be deleted from Components
 - ✅ Both runtimes installed on a clean Windows by CI, and the engines' tests run inside them (no model weights, no graphics card)
+- ✅ The main engine that 2.0.0-rc10 installed is updated in place by CI: about 0.1 GB, PyTorch stays; the app says so and calls it an update
+- ✅ The engines' tests also run on an imaginary card (`tests/engines/imaginary_card.py`): the branches in 16 bits, and no mixing of what is on
+  the card with what is in RAM
 - ⬜ Owner's tests on the RTX 4080 and the headset
 
 ## 2.0 — the reform (2026-10-14): Real 3D photos and splat videos, VR180 removed
@@ -107,7 +110,3 @@ Legend: ✅ done and tested here · 🟡 made and tested with stand-ins, not yet
 
 ## Milestones 8–9 — generative repair, specialists
 - ⛔ GSFixer / GSFix3D / One2Scene evaluated and registered as unsupported with reasons (licence / toolchain / VRAM)
-
-## Release
-Blocked by mandatory gates A (clean VM), B, C-photo-inference-gpu, G (see `docs/status/gates.json`).
-No GitHub Release has been published.

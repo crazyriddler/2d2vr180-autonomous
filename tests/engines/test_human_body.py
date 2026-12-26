@@ -7,6 +7,7 @@ import pytest
 import torch
 
 import human_body
+from imaginary_card import DEV
 
 human_body._stand_ins()                 # the app installs the released package without the training framework that it imports
 pytest.importorskip("sam_3d_body.metadata")
@@ -75,7 +76,7 @@ def body(rig, monkeypatch):
         head.hand_joint_idxs_right.data = torch.arange(89, 116)
         head.local_to_world_wrist.data = torch.eye(3)
     b = human_body.Body.__new__(human_body.Body)
-    b._ready(net, cfg, torch.device("cpu"))
+    b._ready(net, cfg, torch.device(DEV))
     return b
 
 
@@ -125,4 +126,4 @@ def test_the_training_framework_is_not_needed(monkeypatch):
 
 def test_a_missing_file_is_named(tmp_path):
     with pytest.raises(FileNotFoundError, match="model.ckpt"):
-        human_body.Body(tmp_path / "model.ckpt", tmp_path / "mhr_model.pt", "cpu")
+        human_body.Body(tmp_path / "model.ckpt", tmp_path / "mhr_model.pt", DEV)

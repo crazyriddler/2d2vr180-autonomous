@@ -2,6 +2,7 @@
 tests/upstream compares them with the original code."""
 
 import idol
+from imaginary_card import DEV
 import numpy as np
 import object_worker as W
 import pytest
@@ -58,7 +59,7 @@ def small(tmp_path, monkeypatch):
         save_file(net.state_dict(), files[name])
     looked = []
     monkeypatch.setattr(idol, "encoders", lambda *a: ("dino", "vae"))
-    monkeypatch.setattr(idol, "seen_by", lambda picture, dino, vae, chance: looked.append(picture) or (torch.randn(1, 9, 12), torch.randn(1, 9, 6)))
+    monkeypatch.setattr(idol, "seen_by", lambda picture, dino, vae, chance: looked.append(picture) or (torch.randn(1, 9, 12, device=DEV), torch.randn(1, 9, 6, device=DEV)))
     return {"denoiser_path": files["DENOISER"], "octree_path": files["OCTREE"], "splats_path": files["SPLATS"], "dino_path": "", "vae_path": ""}, looked
 
 
@@ -78,7 +79,7 @@ def test_the_closest_of_several_tries_stays(small, monkeypatch, tmp_path):
         seen.append((light, camera))
         return [0.5, 0.2, 0.9][len(seen) - 1], Judged(light), "R", "t"
 
-    s, (pose, R, t), notes = W.imagine(dict(req, steps=4, tries=3, splats=70_000), rgba, judge, torch.device("cpu"), torch)
+    s, (pose, R, t), notes = W.imagine(dict(req, steps=4, tries=3, splats=70_000), rgba, judge, torch.device(DEV), torch)
     assert notes == {"differences": [0.5, 0.2, 0.9], "kept": 2} and pose.s is seen[1][0] and (R, t) == ("R", "t")
     assert len(pose.s["means"]) == 32_768 and len(s["means"]) == 70_000 // 32 * 32 and set(s) == {"means", "scales", "quats", "opacity", "colors"}
     assert not torch.allclose(seen[0][0]["means"], seen[1][0]["means"]) and set(seen[0][1]) == {"yaw", "pitch", "distance", "fov"}
@@ -92,17 +93,17 @@ def test_the_closest_of_several_tries_stays(small, monkeypatch, tmp_path):
     assert (ys.max() - ys.min()) / 1024 == pytest.approx(1 / idol.ROOM, abs=0.03) and picture[512, 512].tolist() == [200, 100, 50]
     # one try, and no more splats than are drawn: nothing is made twice
     seen.clear()
-    s, (pose, *_), notes = W.imagine(dict(req, steps=2, splats=1000), rgba, judge, torch.device("cpu"), torch)
+    s, (pose, *_), notes = W.imagine(dict(req, steps=2, splats=1000), rgba, judge, torch.device(DEV), torch)
     assert s is pose.s and len(s["means"]) == idol.FEWEST and notes["kept"] == 1
 
 
 def test_half_precision_gives_the_same_object(small):
     req, _ = small
-    seen, points = (torch.randn(1, 9, 12), torch.randn(1, 9, 6)), torch.rand(200, 3)
-    whole, half = ([idol.network(kind, args, req[path], "cpu", h) for kind, args, path in (
+    seen, points = (torch.randn(1, 9, 12, device=DEV), torch.randn(1, 9, 6, device=DEV)), torch.rand(200, 3, device=DEV)
+    whole, half = ([idol.network(kind, args, req[path], DEV, h) for kind, args, path in (
         (idol.Denoiser, idol.DENOISER, "denoiser_path"), (idol.Octree, idol.OCTREE, "octree_path"), (idol.Splats, idol.SPLATS, "splats_path"))]
         for h in (False, True))
-    a, b = (idol.imagine(nets[0], seen, 5, chance=torch.Generator().manual_seed(3)) for nets in (whole, half))
+    a, b = (idol.imagine(nets[0], seen, 5, chance=torch.Generator(DEV).manual_seed(3)) for nets in (whole, half))
     assert torch.allclose(a[0], b[0], atol=0.05, rtol=0.02) and torch.allclose(a[1], b[1], atol=0.05, rtol=0.02) and a[0].std() > 0.3
     assert torch.allclose(whole[1](points, 16, a[0]), half[1](points, 16, a[0]), atol=0.02)
     one, two = (nets[2](points, a[0]) for nets in (whole, half))
@@ -112,4 +113,4 @@ def test_half_precision_gives_the_same_object(small):
 def test_a_wrong_file_is_refused(small):
     req, _ = small
     with pytest.raises(KeyError, match="its tensors are not those of Octree"):
-        idol.network(idol.Octree, idol.OCTREE, req["splats_path"], "cpu", False)
+        idol.network(idol.Octree, idol.OCTREE, req["splats_path"], DEV, False)

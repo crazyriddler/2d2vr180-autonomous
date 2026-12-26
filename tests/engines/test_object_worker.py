@@ -5,6 +5,7 @@ import math
 import body_motion as bm
 import front_worker
 import gs_render
+from imaginary_card import DEV
 import matte
 import numpy as np
 import object_worker as W
@@ -34,12 +35,16 @@ def animal(n=1100, seed=0):
             "opacity": torch.full((len(x),), 0.95)}
 
 
+def on_card(s):
+    return {k: v.to(DEV) for k, v in s.items()}
+
+
 def taken(s, yaw, pitch, t, unit=1.0):
     """The photo of the object from a place: colours over black, outline, true distances in metres."""
-    R = W.looking([yaw], [pitch], "cpu", torch)[0]
-    K = torch.tensor([[F, 0, W_ / 2], [0, F, H / 2], [0, 0, 1]])
-    w2c = torch.eye(4)
-    w2c[:3, :3], w2c[:3, 3] = R, torch.tensor(t)
+    R = W.looking([yaw], [pitch], DEV, torch)[0]
+    K = torch.tensor([[F, 0, W_ / 2], [0, F, H / 2], [0, 0, 1]], device=DEV)
+    w2c = torch.eye(4, device=DEV)
+    w2c[:3, :3], w2c[:3, 3] = R, torch.tensor(t, device=DEV)
     rgb, cover, depth = gs_render.draw(s["means"], s["quats"], s["scales"], s["opacity"], s["colors"], K, w2c, H, W_)
     a = cover.clamp(max=1)
     byte = lambda v: (v * 255).round().clamp(0, 255).byte().numpy()                                 # noqa: E731
@@ -52,7 +57,7 @@ def angle(a, b):
 
 @pytest.mark.parametrize("yaw, pitch, t", [(70, 12, (0.1, -0.05, 2.2)), (218, 33, (-0.2, 0.1, 1.8))])
 def test_the_place_of_the_camera_is_found(yaw, pitch, t):
-    s = animal()
+    s = on_card(animal())
     rgb, a, _, R = taken(s, yaw, pitch, t)
     torch.manual_seed(0)
     pose = W.Pose(s, rgb, a, [[F, 0, W_ / 2], [0, F, H / 2], [0, 0, 1]], torch)
@@ -64,7 +69,7 @@ def test_the_place_of_the_camera_is_found(yaw, pitch, t):
 
 
 def test_a_guess_of_the_place_is_tried_too(monkeypatch):
-    s = animal()
+    s = on_card(animal())
     rgb, a, _, R = taken(s, 70, 12, (0.1, -0.05, 2.2))
     pose, tried = W.Pose(s, rgb, a, [[F, 0, W_ / 2], [0, F, H / 2], [0, 0, 1]], torch), []
 
@@ -73,7 +78,7 @@ def test_a_guess_of_the_place_is_tried_too(monkeypatch):
         return R, t, angle(R, wanted)
 
     monkeypatch.setattr(pose, "improve", improve)
-    wanted = W.looking([200], [-40], "cpu", torch)[0]               # nobody would look for it down there
+    wanted = W.looking([200], [-40], DEV, torch)[0]               # nobody would look for it down there
     R1, _, e = pose.roughly((200, -40))
     assert e == pytest.approx(0, abs=0.05) and torch.allclose(R1, wanted, atol=1e-5) and sum(size == 96 for _, size in tried) == 6
     tried.clear()
@@ -83,7 +88,7 @@ def test_a_guess_of_the_place_is_tried_too(monkeypatch):
 
 
 def test_a_photo_becomes_an_object(tmp_path, monkeypatch):
-    s, unit = animal(), 0.8                                         # 0.8 m is the object's unit
+    s, unit = {k: v.to(DEV) for k, v in animal().items()}, 0.8                                         # 0.8 m is the object's unit
     rgb, a, metres, R = taken(s, 70, 12, (0.1, -0.05, 2.2), unit)
     grass = np.zeros((H, W_, 3), np.uint8) + np.array([60, 140, 50], np.uint8)
     seen = (rgb * (a[..., None] / 255.0) + grass * (1 - a[..., None] / 255.0)).round().astype(np.uint8)
@@ -97,7 +102,7 @@ def test_a_photo_becomes_an_object(tmp_path, monkeypatch):
         def closely(self, picture, near=None):
             other = a.copy()
             other[3:20, 3:30] = 255                                 # something else that stands out, far away
-            return torch.from_numpy(other).float()[None, None] / 255
+            return (torch.from_numpy(other).float()[None, None] / 255).to(DEV)
 
     def imagine(req, rgba, judge, device, torch):
         given["rgba"] = rgba
@@ -112,7 +117,7 @@ def test_a_photo_becomes_an_object(tmp_path, monkeypatch):
     results = []
     monkeypatch.setattr(W, "emit", lambda event, **kw: results.append(kw))
     monkeypatch.setattr(W, "progress", lambda *a: None)
-    W.make({"output_dir": str(tmp_path / "out"), "image": str(tmp_path / "photo.png"), "birefnet_path": "", "moge_path": ""}, torch.device("cpu"), torch)
+    W.make({"output_dir": str(tmp_path / "out"), "image": str(tmp_path / "photo.png"), "birefnet_path": "", "moge_path": ""}, torch.device(DEV), torch)
     r = results[-1]
     # what the object model saw: the animal alone, with its own colours up to the edge
     rgba = given["rgba"]
@@ -141,10 +146,10 @@ def test_a_photo_becomes_an_object(tmp_path, monkeypatch):
 
 
 def test_moving_the_splats():
-    s = animal(300)
-    s["quats"] = torch.nn.functional.normalize(torch.randn(len(s["means"]), 4), dim=1)
-    s["scales"] = torch.rand(len(s["means"]), 3) * 0.05 + 0.005
-    R, t = W.looking([33], [20], "cpu", torch)[0], torch.tensor([0.1, 0.2, 2.0])
+    s = {k: v.to(DEV) for k, v in animal(300).items()}
+    s["quats"] = torch.nn.functional.normalize(torch.randn(len(s["means"]), 4, device=DEV), dim=1)
+    s["scales"] = torch.rand(len(s["means"]), 3, device=DEV) * 0.05 + 0.005
+    R, t = W.looking([33], [20], DEV, torch)[0], torch.tensor([0.1, 0.2, 2.0], device=DEV)
     m = W.move(s, R, t, 1.7, torch)
     cov = lambda q, d: gs_render.rotation(q) @ torch.diag_embed(d ** 2) @ gs_render.rotation(q).mT          # noqa: E731
     assert torch.allclose(m["means"], (s["means"] @ R.T + t) * 1.7) and m["colors"] is s["colors"]
@@ -158,8 +163,8 @@ def test_a_photo_without_a_subject(tmp_path, monkeypatch):
             pass
 
         def closely(self, picture, near=None):
-            return torch.zeros(1, 1, *picture.shape[-2:])
+            return torch.zeros(1, 1, *picture.shape[-2:], device=DEV)
 
     monkeypatch.setattr(matte, "Matte", Cut)
     with pytest.raises(W.BadInput, match="No clear subject"):
-        W.cut_out(np.zeros((60, 80, 3), np.uint8), "", torch.device("cpu"), torch)
+        W.cut_out(np.zeros((60, 80, 3), np.uint8), "", torch.device(DEV), torch)

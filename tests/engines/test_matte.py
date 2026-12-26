@@ -5,6 +5,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+from imaginary_card import DEV
 import matte
 
 
@@ -66,7 +67,7 @@ class Finder:
 
 def cutter(**kw):
     m = matte.Matte.__new__(matte.Matte)
-    m.net, m.dtype, m.device, m.batch, m.said = Finder(**kw), torch.float32, torch.device("cpu"), 2, []
+    m.net, m.dtype, m.device, m.batch, m.said = Finder(**kw), torch.float32, torch.device(DEV), 2, []
     m.log = m.said.append
     return m
 
@@ -103,6 +104,7 @@ def test_a_photo_is_looked_at_twice_and_only_the_person_named_is_kept():
     img = picture([(60, 200, 40, 120), (80, 220, 300, 380)])
     rgb = torch.from_numpy(img).permute(2, 0, 1)[None].float() / 255
     m = cutter()
+    rgb = rgb.to(DEV)
     both = m.closely(rgb)[0, 0].numpy() > 0.5
     assert both[130, 80] and both[130, 340]
     near = np.zeros((300, 400), bool)

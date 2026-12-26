@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 import torch
 
+from imaginary_card import DEV
 import infinisplat_net as net
 
 
@@ -53,10 +54,10 @@ def test_quaternions_match_scipy():
 
 def test_neutral_network_output_gives_pixel_sized_splats_on_the_surface():
     h, w, f = 60, 80, 70.0
-    yx = net.pixel_grid(h, w, "cpu")
-    depth = torch.full((h * w,), 2.0)
-    rgb = torch.rand(h * w, 3)
-    raw = torch.zeros(h * w, 14)
+    yx = net.pixel_grid(h, w, DEV)
+    depth = torch.full((h * w,), 2.0, device=DEV)
+    rgb = torch.rand(h * w, 3, device=DEV)
+    raw = torch.zeros(h * w, 14, device=DEV)
     m, cov, col, op = net.compose(raw, yx, depth, rgb, f, f, (h, w))
     assert torch.allclose(m[:, 2], torch.full((h * w,), 2.0), rtol=2e-3)
     assert torch.allclose(m[:, 2], net.placed(depth, 2.0), rtol=1e-5)
@@ -69,10 +70,10 @@ def test_neutral_network_output_gives_pixel_sized_splats_on_the_surface():
 
 def test_close_ups_and_distant_scenes_scale_exactly():
     """The same picture ten times closer gives the same splats ten times smaller (nothing is tied to metres)."""
-    yx = net.pixel_grid(20, 30, "cpu")
-    depth = 1 + torch.rand(600, generator=torch.Generator().manual_seed(0))
-    raw = torch.randn(600, 14, generator=torch.Generator().manual_seed(1))
-    rgb = torch.rand(600, 3)
+    yx = net.pixel_grid(20, 30, DEV)
+    depth = 1 + torch.rand(600, generator=torch.Generator().manual_seed(0)).to(DEV)
+    raw = torch.randn(600, 14, generator=torch.Generator().manual_seed(1)).to(DEV)
+    rgb = torch.rand(600, 3, device=DEV)
     m1, c1, _, _ = net.compose(raw, yx, depth, rgb, 25.0, 25.0, (20, 30))
     m2, c2, _, _ = net.compose(raw, yx, depth * 0.1, rgb, 25.0, 25.0, (20, 30))
     assert torch.allclose(m2, m1 * 0.1, rtol=1e-4) and torch.allclose(c2, c1 * 0.01, rtol=1e-3, atol=1e-9)

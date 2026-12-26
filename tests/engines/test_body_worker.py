@@ -20,6 +20,7 @@ import metric_depth  # noqa: E402
 import people  # noqa: E402
 import pictures  # noqa: E402
 from _protocol import BadInput  # noqa: E402
+from imaginary_card import DEV  # noqa: E402
 
 H, W, FOV = 960, 640, 40.0
 F = W / 2 / math.tan(math.radians(FOV) / 2)
@@ -120,7 +121,7 @@ def request(tmp_path, w, **kw):
 def test_a_photo_becomes_a_stage_with_cameras(tmp_path, world):
     w, said, results, state = world()
     req, out = request(tmp_path, w)
-    body_worker.make(req, torch.device("cpu"), torch)
+    body_worker.make(req, torch.device(DEV), torch)
     event, res = results[-1]
     assert event == "result" and res["frames"] == 1
     rig = json.loads((out / "rig.json").read_text())
@@ -150,7 +151,7 @@ def test_a_photo_becomes_a_stage_with_cameras(tmp_path, world):
 def test_a_clip_has_one_camera_per_frame_and_says_how_many_people(tmp_path, world):
     w, said, results, _ = world(n=12, walk=0.2, guest=True)
     req, out = request(tmp_path, w, views={"per_layer": 12, "pitches": [15], "span": 360})
-    body_worker.make(req, torch.device("cpu"), torch)
+    body_worker.make(req, torch.device(DEV), torch)
     rig = json.loads((out / "rig.json").read_text())
     body = np.load(out / "body.npz")
     assert rig["frames"] == 12 and len(rig["filmed"]["w2c"]) == 12 and len(rig["front"]) == 12
@@ -169,7 +170,7 @@ def test_pictures_without_a_person_are_refused(tmp_path, world):
     w.frames[0][...] = 0
     req, _ = request(tmp_path, w)
     with pytest.raises(BadInput, match="No person") as e:
-        body_worker.make(req, torch.device("cpu"), torch)
+        body_worker.make(req, torch.device(DEV), torch)
     assert e.value.code == "no_person"                              # the app may go on with the engine for objects
 
 
@@ -178,7 +179,7 @@ def test_something_without_the_shape_of_a_person_is_refused(tmp_path, world, mon
     req, _ = request(tmp_path, w)
     monkeypatch.setattr(body_worker, "_overlap", lambda *a: 0.2)
     with pytest.raises(BadInput, match="shape of a person") as e:
-        body_worker.make(req, torch.device("cpu"), torch)
+        body_worker.make(req, torch.device(DEV), torch)
     assert e.value.code == "no_person"
 
 

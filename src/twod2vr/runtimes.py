@@ -23,6 +23,9 @@ from .paths import app_paths, bundled_bin_dir, config_dir, workers_dir
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 
+UPDATE_GB = 0.1             # what is downloaded to update an engine whose PyTorch does not change
+
+
 class RuntimeInstallError(Exception):
     pass
 
@@ -100,6 +103,16 @@ class RuntimeManager:
             return False
         return rec.get("spec_fingerprint") == self._fingerprint(rid)
 
+    def needs_update(self, rid: str) -> bool:
+        """Installed by another version of the app, with the same PyTorch: installing it again only changes small packages."""
+        if self.is_installed(rid) or not (self._marker(rid).exists() and self.python(rid).exists()):
+            return False
+        try:
+            had = (self.env_dir(rid) / "requirements.lock.txt").read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return False
+        return all(line in had for line in self.lock_lines(rid) if line.split("==")[0] in ("torch", "torchvision"))
+
     def _fingerprint(self, rid: str) -> str:
         import hashlib
 
@@ -131,8 +144,9 @@ class RuntimeManager:
                 rec = json.loads(self._marker(rid).read_text())
             except json.JSONDecodeError:
                 rec = {}
-        return {"id": rid, "description": s.description, "installed": self.is_installed(rid),
-                "approx_size_gb": s.approx_size_gb, "manifest_status": s.status,
+        update = self.needs_update(rid)
+        return {"id": rid, "description": s.description, "installed": self.is_installed(rid), "update": update,
+                "approx_size_gb": UPDATE_GB if update else s.approx_size_gb, "manifest_status": s.status,
                 "smoke_test": rec.get("smoke_test"), "installed_at": rec.get("at")}
 
     def worker_env(self) -> dict[str, str]:

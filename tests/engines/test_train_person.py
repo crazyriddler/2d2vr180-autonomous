@@ -4,6 +4,7 @@ import random
 
 import body_motion as bm
 import gs_render
+from imaginary_card import DEV
 import numpy as np
 import people
 import pytest
@@ -16,7 +17,7 @@ SHIFT = (0.025, 0.0, 0.0)           # how far from the body model the camera rea
 
 
 def T(x):
-    return torch.tensor(np.asarray(x), dtype=torch.float32)
+    return torch.tensor(np.asarray(x), dtype=torch.float32, device=DEV)
 
 
 def box(a):
@@ -32,14 +33,14 @@ def scene():
     for i, yaw in enumerate(yaws):
         w2c = people.filmed_from(yaw, 10, distance=2.4, height=0.9)
         rgb, a, d = people.picture(paint, surface, faces, K, w2c, H, W, SHIFT if i == 0 else (0, 0, 0))
-        cams.append(tp.Camera(K, w2c, W, H, [0], "cpu"))
+        cams.append(tp.Camera(K, w2c, W, H, [0], DEV))
         pics.append((torch.tensor(rgb), torch.tensor(a), box(a > 127)))
         depth.append(torch.tensor(d) * (1.03 if i % 2 else 0.98))              # their sizes are only roughly right
     return {"surface": surface, "faces": faces, "paint": paint, "cams": cams, "pics": pics, "depth": depth}
 
 
 def shots(scene, which=None):
-    return [c.shot(0, p[0].float() / 255, p[1].float() / 255) | {"depth": d} for i, (c, p, d) in
+    return [c.shot(0, p[0].to(DEV).float() / 255, p[1].to(DEV).float() / 255) | {"depth": d.to(DEV)} for i, (c, p, d) in
             enumerate(zip(scene["cams"], scene["pics"], scene["depth"])) if which is None or i in which]
 
 
@@ -50,7 +51,7 @@ def begin(scene, count=1500, which=None, voxel=0.02):
         scene[key] = bm.handles(scene["surface"][None], scene["faces"], count=150), *tp.first_splats(
             skin, shots(scene, which), count, voxel, agree=0.85)
     handles, first, block = scene[key]
-    motion = bm.Motion(handles, "cpu", torch)
+    motion = bm.Motion(handles, DEV, torch)
     nodes, weights, home, _ = motion.bind(first["x"], skin, 0)
     return tp.Person(dict(first, home=home, nodes=nodes, weights=weights), motion), block, skin
 
@@ -85,7 +86,7 @@ def test_the_first_splats_are_on_the_surface(scene):
 def test_a_photo_is_learned(scene):
     person, _, _ = begin(scene)
     before = [quality(person, scene, y, r) for y, r in ((5, True), (112, False), (200, False))]
-    trainer = tp.Trainer(person, scene["cams"], lambda c, f: scene["pics"][c], 150, relief=lambda c, f: scene["depth"][c], limit=20_000)
+    trainer = tp.Trainer(person, scene["cams"], lambda c, f: scene["pics"][c], 150, relief=lambda c, f: scene["depth"][c].to(DEV), limit=20_000)
     trainer.run()
     after = [quality(person, scene, y, r) for y, r in ((5, True), (112, False), (200, False))]
     assert after[0] > 22 and min(after[1:]) > 20 and all(b > a + 3 for a, b in zip(before, after)), (before, after)
@@ -105,8 +106,8 @@ def test_what_is_doubted_is_not_learned(scene):
     person, _, _ = begin(scene)
 
     def error(pictures, doubted):
-        trainer = tp.Trainer(person, scene["cams"], lambda c, f: pictures[c], 10, doubt=lambda c, f: doubt if doubted else None)
-        return float(trainer.look(9, 0, 3, person.place(0, False)[:2], 1, torch.full((3,), 0.5)))
+        trainer = tp.Trainer(person, scene["cams"], lambda c, f: pictures[c], 10, doubt=lambda c, f: doubt.to(DEV) if doubted else None)
+        return float(trainer.look(9, 0, 3, person.place(0, False)[:2], 1, torch.full((3,), 0.5, device=DEV)))
 
     clean, spoilt, doubted = error(scene["pics"], False), error(pics, False), error(pics, True)
     assert spoilt > 1.5 * clean and doubted < 1.05 * clean
@@ -170,7 +171,7 @@ def test_the_window_holds_the_person():
 
 
 def test_the_timetable():
-    cams = [tp.Camera(K, np.eye(4), W, H, range(10), "cpu"), *(tp.Camera(K, np.eye(4), W, H, set(range(10)) - {3, i}, "cpu") for i in range(4))]
+    cams = [tp.Camera(K, np.eye(4), W, H, range(10), DEV), *(tp.Camera(K, np.eye(4), W, H, set(range(10)) - {3, i}, DEV) for i in range(4))]
     plan = tp.timetable(2000, cams, 10)
     assert all(f in cams[c].frames for f, looks in plan for c in looks) and all(1 <= len(looks) <= 2 for _, looks in plan)
     assert 0.45 < np.mean([0 in looks for _, looks in plan]) < 0.62
@@ -225,7 +226,7 @@ def test_in_the_frame_of_the_camera_and_in_order(scene):
     tp.in_order(person)
     s = tp.before_camera(person, 0, w2c)
     with torch.no_grad():
-        b = gs_render.render(s["means"], s["quats"], s["scales"], s["opacity"], s["colors"], T(K), torch.eye(4), H, W)
+        b = gs_render.render(s["means"], s["quats"], s["scales"], s["opacity"], s["colors"], T(K), torch.eye(4, device=DEV), H, W)
     assert s["means"][:, 2].min() > 1 and all(torch.allclose(x, y, atol=2e-4) for x, y in zip(a, b))
     assert person.splats["home"].diff(dim=0).norm(dim=1).mean() < 0.35 * step
 
@@ -238,14 +239,14 @@ def test_a_moving_person_is_one_set_of_splats():
     cams, pics = [], {}
     for c, yaw in enumerate([5, *range(0, 360, 60)]):
         w2c = people.filmed_from(yaw, 10, distance=2.4, height=0.9)
-        cams.append(tp.Camera(K, np.stack([w2c] * 5), W, H, [0, 1, 3, 4], "cpu"))
+        cams.append(tp.Camera(K, np.stack([w2c] * 5), W, H, [0, 1, 3, 4], DEV))
         for f in range(5):
             rgb, a, d = people.picture(paint, surface[f], faces, K, w2c, H, W)
             pics[c, f] = torch.tensor(rgb), torch.tensor(a), box(a > 127), torch.tensor(d)
     torch.manual_seed(0)
     data = bm.handles(surface, faces, count=150)
-    motion, r = bm.Motion(data, "cpu", torch), int(data["rest"])
-    look = [c.shot(r, pics[i, r][0].float() / 255, pics[i, r][1].float() / 255) | {"depth": pics[i, r][3]} for i, c in enumerate(cams)]
+    motion, r = bm.Motion(data, DEV, torch), int(data["rest"])
+    look = [c.shot(r, pics[i, r][0].to(DEV).float() / 255, pics[i, r][1].to(DEV).float() / 255) | {"depth": pics[i, r][3].to(DEV)} for i, c in enumerate(cams)]
     first, _ = tp.first_splats(T(surface[r]), look, 1500, 0.02, 0.8)
     nodes, weights, home, _ = motion.bind(first.pop("x"), T(surface[r]), r)
     person = tp.Person(dict(first, home=home, nodes=nodes, weights=weights), motion)

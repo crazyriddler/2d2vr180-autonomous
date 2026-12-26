@@ -16,7 +16,7 @@ import test_fit_worker as fit
 import test_train_worker as train
 
 PYTHON = os.environ.get("TWOD2VR_RENDER_PYTHON")
-pytestmark = pytest.mark.skipif(not PYTHON, reason="TWOD2VR_RENDER_PYTHON is not set")
+pytestmark = [pytest.mark.ram_only, pytest.mark.skipif(not PYTHON, reason="TWOD2VR_RENDER_PYTHON is not set")]
 WORKERS = Path(__file__).resolve().parents[2] / "workers"
 
 

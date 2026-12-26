@@ -13,6 +13,7 @@ import front_worker as fw
 import infinisplat_net as isn
 import splat_io
 import splv_codec as codec
+from imaginary_card import DEV
 
 H, W, FOV = 216, 320, 60.0
 F_PX = W / 2 / math.tan(math.radians(FOV) / 2)
@@ -40,12 +41,12 @@ class FakeMoge:
         self.calls.append({"level": resolution_level, "fov": fov_x, "size": tuple(t.shape[1:])})
         h, w = t.shape[1:]
         red = (t[0] > 0.5).float()
-        cx = float((red.sum(0) * (torch.arange(w) + 0.5)).sum() / red.sum().clamp(min=1)) / w * W
+        cx = float((red.sum(0) * (torch.arange(w, device=DEV) + 0.5)).sum() / red.sum().clamp(min=1)) / w * W
         z = torch.from_numpy(world(h, w, cx - 160 if red.any() else 1e4)[0]).float() * (1 + self.wobble * math.sin(len(self.calls) * 2.0))
         f = 0.5 / math.tan(math.radians(fov_x or 57.0) / 2)
         mask = torch.ones(h, w, dtype=torch.bool)
         mask[:1] = False
-        return {"depth": z, "mask": mask, "intrinsics": torch.tensor([[f, 0, 0.5], [0, f * w / h, 0.5], [0, 0, 1]])}
+        return {"depth": z.to(DEV), "mask": mask.to(DEV), "intrinsics": torch.tensor([[f, 0, 0.5], [0, f * w / h, 0.5], [0, 0, 1]], device=DEV)}
 
 
 class FakeNet:
@@ -62,7 +63,7 @@ class FakeNet:
     def query(self, feats, yx, batch=0, far=300.0):
         rgb = torch.nn.functional.grid_sample(feats["image"], yx.flip(-1)[None, None], align_corners=False)[0, :, 0]
         if far is None:
-            return torch.zeros(len(yx), 14)
+            return torch.zeros(len(yx), 14, device=DEV)
         red = rgb[0] > 0.5
         x, y = (yx[:, 1] + 1) / 2 * W, (yx[:, 0] + 1) / 2 * H
         cx = x[red].mean() if red.any() else 160.0
@@ -72,7 +73,7 @@ class FakeNet:
 
 class FakeHead:
     def query(self, feats, yx, batch=0):
-        raw = torch.zeros(len(yx), 14)
+        raw = torch.zeros(len(yx), 14, device=DEV)
         raw[:, 13] = 2.0
         return raw
 
@@ -258,7 +259,7 @@ def test_people_get_their_own_shape_and_the_world_their_size(monkeypatch):
         return truth[y0:y1, x0:x1] * 0.8, 300.0                                # its own, smaller world
     monkeypatch.setattr(hg, "pointmap_depth", pointmap)
     flat = np.where(ball, 1.9, 4.0)                                         # the scene's depth: a flat person
-    p = fw.People("seg", "pm", torch.device("cpu"), torch)
+    p = fw.People("seg", "pm", torch.device(DEV), torch)
     depth, info, weight = p.shape(pic, flat, F_PX)
     inside = weight == 1
     relief = depth[inside] / truth[inside]
@@ -268,7 +269,7 @@ def test_people_get_their_own_shape_and_the_world_their_size(monkeypatch):
     assert fw.world_scale([info["scale"], None]) == pytest.approx(info["scale"]) and fw.world_scale([]) == 1.0
     assert fw.world_scale([9.0]) == 2.0
     # a video keeps its crop while the person stays inside it
-    v = fw.People("seg", "pm", torch.device("cpu"), torch, several=False)
+    v = fw.People("seg", "pm", torch.device(DEV), torch, several=False)
     v.shape(pic, flat, F_PX)
     first = v.box
     ball = np.roll(ball, 2, 1)
@@ -287,7 +288,7 @@ def test_without_the_people_model_the_scene_is_used(monkeypatch, capsys):
     def broken(*a):
         raise RuntimeError("no such file")
     monkeypatch.setattr(hg, "load", broken)
-    p = fw.People("seg", "pm", torch.device("cpu"), torch)
+    p = fw.People("seg", "pm", torch.device(DEV), torch)
     d = np.ones((20, 30))
     out, info, weight = p.shape(np.zeros((20, 30, 3), np.uint8), d, 30.0)
     assert out is d and info["count"] == 0 and weight.sum() == 0

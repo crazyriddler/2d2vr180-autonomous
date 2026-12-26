@@ -112,7 +112,7 @@ def cmd_runtimes(a) -> int:
     if a.action == "list":
         for rid in rm.specs:
             s = rm.status(rid)
-            print(f"{'[x]' if s['installed'] else '[ ]'} {rid:<16} ~{s['approx_size_gb']} GB  {s['description']}")
+            print(f"{'[x]' if s['installed'] else '[ ]'} {rid:<16} ~{s['approx_size_gb']} GB  {'UPDATE  ' if s['update'] else ''}{s['description']}")
             print(f"      manifest status: {s['manifest_status']}")
         return 0
     if a.action == "install":

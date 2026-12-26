@@ -76,7 +76,12 @@ jobs:
   test-engines:
     if: ${{ !inputs.resolve_models }}
     # The code of the engines (tests/engines) with the exact package versions that the app installs, on the CPU: random or
-    # stand-in networks and synthetic scenes; no model weights.
+    # stand-in networks and synthetic scenes; no model weights. And once more through the branches that only a graphics card
+    # takes, with an imaginary one (tests/engines/imaginary_card.py).
+    strategy:
+      fail-fast: false
+      matrix:
+        card: ["", "--card"]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -85,7 +90,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install uv
-      - run: python scripts/engine_tests.py --make build/engine-tests
+      - run: python scripts/engine_tests.py --make build/engine-tests ${{ matrix.card }}
 
   build-windows:
     if: ${{ !inputs.resolve_models }}

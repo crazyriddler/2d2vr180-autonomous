@@ -5,6 +5,7 @@ import math
 
 import body_motion as bm
 import gs_render
+from imaginary_card import DEV
 import numpy as np
 import people
 import pictures
@@ -20,7 +21,7 @@ FILMED = np.array([[200.0, 0, 90], [0, 200, 110], [0, 0, 1]])
 
 
 def T(x):
-    return torch.tensor(np.asarray(x), dtype=torch.float32)
+    return torch.tensor(np.asarray(x), dtype=torch.float32, device=DEV)
 
 
 def prepare(folder, frames, yaws, spoilt=()):
@@ -73,7 +74,7 @@ def request(folder, **more):
 def against_the_film(s, rgb, a):
     """The splats drawn by the filming camera (whole picture), cut where the crop is, against the picture: dB."""
     with torch.no_grad():
-        out, cover, _ = gs_render.render(T(s["means"]), T(s["quats"]), T(s["scales"]), T(s["opacity"]), T(s["colors"]), T(FILMED), torch.eye(4), 220, 180)
+        out, cover, _ = gs_render.render(T(s["means"]), T(s["quats"]), T(s["scales"]), T(s["opacity"]), T(s["colors"]), T(FILMED), torch.eye(4, device=DEV), 220, 180)
     out, cover = (x[CROP[0]:CROP[0] + 160, CROP[1]:CROP[1] + 100] for x in (out, cover))
     there = (T(a) > 5) | (cover > 0.02)
     return float(-10 * torch.log10(((out - T(rgb) / 255 * (T(a) / 255)[..., None])[there] ** 2).mean()))
@@ -81,7 +82,7 @@ def against_the_film(s, rgb, a):
 
 def test_a_photo(tmp_path, results):
     truth = prepare(tmp_path, 1, list(range(0, 360, 45)), spoilt=("05",))
-    W.make(request(tmp_path, steps=110), torch.device("cpu"), torch)
+    W.make(request(tmp_path, steps=110), torch.device(DEV), torch)
     r = results["result"][-1]
     assert r["camera"] == {"width": 180, "height": 220, "fx": 200.0, "fy": 200.0, "cx": 90.0, "cy": 110.0}
     s = splat_io.load(r["outputs"]["splats"])
@@ -102,7 +103,7 @@ def test_a_photo(tmp_path, results):
 
 def test_a_clip(tmp_path, results):
     truth = prepare(tmp_path, 4, list(range(0, 360, 60)))
-    W.make(request(tmp_path, steps=110, keyframe_interval=3, relief_dir=None), torch.device("cpu"), torch)
+    W.make(request(tmp_path, steps=110, keyframe_interval=3, relief_dir=None), torch.device(DEV), torch)
     r = results["result"][-1]
     assert r["frames"] == 4 and r["report"]["relief"] == 0
     prev, moved = None, []
@@ -128,12 +129,12 @@ def test_pictures_are_read_ahead_in_order(tmp_path):
         a = np.zeros((40, 30), np.uint8)
         a[5 + i:20, 3:9] = 255
         pictures.save_png(str(tmp_path / f"0_{i}.png"), a)
-    album = W.Album(lambda c, f: str(tmp_path / f"{c}_{f}"), torch.device("cpu"), False, torch, threads=2, ahead=3)
+    album = W.Album(lambda c, f: str(tmp_path / f"{c}_{f}"), torch.device(DEV), False, torch, threads=2, ahead=3)
     album.follow([(0, i) for i in (4, 1, 5, 0)])
     for i in (4, 1, 3, 5, 0):                               # 3 was not announced
         rgb, a, box = album(0, i)
         assert abs(int(rgb[0, 0, 0]) - 40 * i) < 3 and box == (5 + i, 3, 20, 9)
-    kept = W.Album(lambda c, f: str(tmp_path / f"{c}_{f}"), torch.device("cpu"), True, torch)
+    kept = W.Album(lambda c, f: str(tmp_path / f"{c}_{f}"), torch.device(DEV), True, torch)
     assert kept(0, 2)[0] is kept(0, 2)[0]
 
 
@@ -148,11 +149,11 @@ def test_the_perceptual_distance(tmp_path, checkpoints):
     from safetensors.torch import save_file
 
     save_file(filters(checkpoints), tmp_path / "vgg.safetensors")
-    look = W.Perceptual(str(tmp_path / "vgg.safetensors"), torch.device("cpu"), torch)
-    a = torch.rand(64, 48, 3, requires_grad=True)
-    b = (a.detach() + 0.1 * torch.randn(64, 48, 3)).clamp(0, 1)
+    look = W.Perceptual(str(tmp_path / "vgg.safetensors"), torch.device(DEV), torch)
+    a = torch.rand(64, 48, 3, device=DEV, requires_grad=True)
+    b = (a.detach() + 0.1 * torch.randn(64, 48, 3, device=DEV)).clamp(0, 1)
     d = look(a, b)
-    assert look(a, a.detach()) == 0 and 0 < look(a, b) < look(a, torch.rand(64, 48, 3))
+    assert look(a, a.detach()) == 0 and 0 < look(a, b) < look(a, torch.rand(64, 48, 3, device=DEV))
     d.backward()
     assert a.grad.abs().sum() > 0
 

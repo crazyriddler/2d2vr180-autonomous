@@ -7,7 +7,7 @@
       "id": "A-clean-windows-install",
       "mandatory": true,
       "status": "partial",
-      "evidence": "CI https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/51885687819: installer built on windows-latest, silent per-user install (no admin), the installed program runs with Python and Git removed from PATH, 8/8 acceptance checks, clean uninstall. Still required: a clean Windows 11 and the window opened by a person.",
+      "evidence": "CI https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/51891251141: installer built on windows-latest, silent per-user install (no admin), the installed program runs with Python and Git removed from PATH, 8/8 acceptance checks, clean uninstall. Still required: a clean Windows 11 and the window opened by a person.",
       "waived_for_rc": true,
       "waiver": "Waived for release candidates by the project owner (2026-09-27): RTX 4080 / clean-machine testing is done by the owner on the RC."
     },
@@ -15,7 +15,7 @@
       "id": "A-windows-build-and-tests",
       "mandatory": true,
       "status": "pass",
-      "evidence": "CI https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/51885687819: 164 tests passed on Windows, PyInstaller build, 8/8 acceptance checks on the packaged program, ZIP 120 MB and setup 77 MB, checksums and release manifest."
+      "evidence": "CI https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/51891251141: 170 tests passed on Windows, PyInstaller build, 8/8 acceptance checks on the packaged program, ZIP 120 MB and setup 77 MB, checksums and release manifest."
     },
     {
       "id": "B-rtx4080-detected",
@@ -27,13 +27,13 @@
       "id": "B-runtime-install",
       "mandatory": true,
       "status": "pass",
-      "evidence": "CI https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/51885687819: the packaged program installed photo-cu128 and render-cu124 on a clean Windows with the bundled uv, and the engines' tests passed inside them (158, none skipped)."
+      "evidence": "CI https://github.com/crazyriddler/2d2vr180-autonomous/actions/runs/51891251141: the packaged program installed photo-cu128 and render-cu124 on a clean Windows with the bundled uv, and the engines' tests passed inside them (159, none skipped). On another clean Windows the engine that 2.0.0-rc10 had installed was brought up to date in 19 seconds, without downloading PyTorch again."
     },
     {
       "id": "C-inference-gpu",
       "mandatory": true,
       "status": "not_run",
-      "evidence": "No engine of 3.0 has run with its real models or on a graphics card yet.",
+      "evidence": "No engine of 3.0 has run with its real models or on a graphics card yet. What a computer without one can check: the engines' tests also go through the branches of a graphics card with an imaginary one (tests/engines/imaginary_card.py), which complains when tensors of the card and of the RAM are mixed.",
       "waived_for_rc": true,
       "waiver": "Waived for release candidates by the project owner (2026-09-27): RTX 4080 / clean-machine testing is done by the owner on the RC."
     },

@@ -48,7 +48,7 @@ where the photo saw it, at its size. In Maximum it is imagined three times and t
 
 - Unpack the ZIP or run the setup over the old version: results and models are kept.
 - The new models are about **26 GB**. If you only want Front, about 3 GB: the page offers what each choice needs.
-- The main engine has to be updated: the page says 5.5 GB, but if you come from 2.0 only what changed is downloaded.
+- The main engine has to be updated. If you come from 2.0 its PyTorch stays: about 0.1 GB, less than a minute.
 - Components → **Delete them** frees about 11 GB of models that are not used any more (SHARP, Depth Pro and others).
 
 ## Good to know

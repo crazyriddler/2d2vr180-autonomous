@@ -1,6 +1,7 @@
 """workers/fit_worker.py: soft splats become as sharp as their photo, and only those the photo shows change."""
 
 import fit_worker as W
+from imaginary_card import DEV
 import numpy as np
 import pictures
 import pytest
@@ -44,7 +45,7 @@ def test_the_photo_is_matched_and_the_hidden_part_left_alone(tmp_path, results):
     both = splat_io.join(front, behind)
     splat_io.save(tmp_path / "in.npz", both, CAMERA, {"about": "a wall"})
     W.make({"splats": str(tmp_path / "in.npz"), "out": str(tmp_path / "out.npz"), "image": str(tmp_path / "photo.png"), "steps": 120, "pixels": 4000},
-           torch.device("cpu"), torch)
+           torch.device(DEV), torch)
     st = results[-1]["stats"]
     assert st["db_after"] > st["db_before"] + 5 and st["size"] == [120, 90]
     a, b = splat_io.load(tmp_path / "in.npz"), splat_io.load(results[-1]["outputs"]["splats"])
@@ -69,7 +70,7 @@ def test_only_the_subject_counts(tmp_path, results):
     near = np.hypot(u - 80, v - 40) < 24                       # the object made for the disc sticks out of it a little
     splat_io.save(tmp_path / "in.npz", {k: a[near] for k, a in s.items()}, CAMERA)
     W.make({"splats": str(tmp_path / "in.npz"), "out": str(tmp_path / "out.npz"), "image": str(tmp_path / "photo.png"), "mask": str(tmp_path / "mask.png"),
-            "steps": 80}, torch.device("cpu"), torch)
+            "steps": 80}, torch.device(DEV), torch)
     b = splat_io.load(tmp_path / "out.npz")
     r = np.hypot(b["means"][:, 0] * 50 + 60 - 80, b["means"][:, 1] * 50 + 45 - 40)
     assert np.abs(b["colors"][r < 12] - np.array([240, 230, 80]) / 255).mean() < 0.05
@@ -83,14 +84,14 @@ def test_splats_that_match_already_are_left(tmp_path, results):
     s["colors"], s["opacity"] = np.full_like(s["colors"], 128 / 255), np.full(len(s["means"]), 0.999)
     s["scales"] = s["scales"] * 1.4
     splat_io.save(tmp_path / "in.npz", s, CAMERA)
-    W.make({"splats": str(tmp_path / "in.npz"), "out": str(tmp_path / "out.npz"), "image": str(tmp_path / "photo.png"), "steps": 1}, torch.device("cpu"), torch)
+    W.make({"splats": str(tmp_path / "in.npz"), "out": str(tmp_path / "out.npz"), "image": str(tmp_path / "photo.png"), "steps": 1}, torch.device(DEV), torch)
     assert results[-1]["outputs"]["splats"] is None and not (tmp_path / "out.npz").exists()
 
 
 def test_the_pieces_cover_the_photo():
     import random
 
-    p = W.Photo(np.zeros((900, 1400, 3), np.uint8), None, {"width": 1400, "height": 900, "fx": 1, "fy": 1, "cx": 0, "cy": 0}, 2560, "cpu", torch)
+    p = W.Photo(np.zeros((900, 1400, 3), np.uint8), None, {"width": 1400, "height": 900, "fx": 1, "fy": 1, "cx": 0, "cy": 0}, 2560, DEV, torch)
     for seed in range(5):
         seen = np.zeros((900, 1400), int)
         for t, b, le, r in p.windows(250_000, random.Random(seed)):

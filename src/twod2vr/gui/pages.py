@@ -311,7 +311,7 @@ class CreatePage(QWidget):
     def update_banner(self):
         """What is missing for the chosen options: a warning if they cannot run, a hint if they could be better."""
         from ..backends import get_backend
-        from ..components import for_targets, size_gb, to_install
+        from ..components import component_status, for_targets, size_gb, to_install
 
         c, ctx, hw = self.choices(), self.win.ctx, self.win.hw
         msgs, stop, better = [], [], []
@@ -332,7 +332,8 @@ class CreatePage(QWidget):
         if self.win.installer.busy():
             msgs.append("Installing components: see the Components page.")
         elif todo:
-            names, gb = ", ".join(x.name.split(" — ")[0] for x in todo), size_gb(ctx, todo)
+            names = ", ".join(x.name.split(" — ")[0] + (" (update)" if component_status(ctx, x)["update"] else "") for x in todo)
+            gb = size_gb(ctx, todo)
             msgs.append(f"<b>{plans.NAMES[c['coverage']]}</b> needs: {names} ({gb:.1f} GB to download)." if stop else
                         f"It works as it is, and better with: {names} ({gb:.1f} GB to download).")
         msgs += [r[0].upper() + r[1:] + "." for r in reasons]
@@ -751,12 +752,13 @@ class ComponentCard(QFrame):
         if st["license_url"]:
             lic = f"<a href='{st['license_url']}'>{lic}</a>"
         com = "" if st["commercial_use"] is None else (" · commercial use: " + ("yes" if st["commercial_use"] else "<b>no</b>"))
-        state = "<b style='color:#6c6'>Installed</b>" if st["installed"] else "Not installed"
+        state = ("<b style='color:#6c6'>Installed</b>" if st["installed"] else "<b>Needs a small update</b>" if st["update"] else
+                 "Not installed")
         self.info.setText(f"{state} · {size} · licence: {lic}{com}")
         busy = self.page.win.installer.busy()
         self.install.setEnabled(not st["installed"] and not busy)
-        self.install.setText("Installed" if st["installed"] else "Install")
-        self.remove.setEnabled(st["installed"] and not busy)
+        self.install.setText("Installed" if st["installed"] else "Update" if st["update"] else "Install")
+        self.remove.setEnabled((st["installed"] or st["update"]) and not busy)
         if hasattr(self, "verify"):
             self.verify.setEnabled(st["installed"])
 
