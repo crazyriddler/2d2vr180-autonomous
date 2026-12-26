@@ -155,7 +155,8 @@ def first_splats(skin, shots, count, voxel=0.008, agree=0.88):
 
 
 def nearest_distance(x, y):
-    return torch.cat([torch.cdist(part, y).amin(1) for part in x.split(2048)]) if len(x) else x[:, 0]
+    """How far each point of x (N,3) is from the nearest of y (M,3): half a gigabyte at a time at most."""
+    return torch.cat([torch.cdist(part, y).amin(1) for part in x.split(max(1, 2 ** 27 // len(y)))]) if len(x) else x[:, 0]
 
 
 def facing(n):
