@@ -154,6 +154,23 @@ def test_a_half_body_picture_is_continued_as_a_half_body():
     assert m[-1].any() and not m[0].any()
 
 
+@pytest.mark.parametrize("pose, walk", [({}, 0.0), ({"knee": 1.57, "hip": 1.57}, 0.0), ({"arm": 1.5}, 0.0), ({"arm": 0.6}, 0.35)])
+@pytest.mark.parametrize("coverage", [(12, [15], 360), (12, [0, 30], 180)])
+def test_the_whole_body_stays_in_every_picture(pose, walk, coverage):
+    points, surface, tri, w2c = clip(9, 0, distance=4.0, walk=(walk, 0, 0), **pose)
+    s = bw.Stage(points, surface, w2c[:3, 1], 30)
+    on, skin = s.place(points), s.place(surface)
+    targets, first, notes = bw.cameras(on, skin, points, points, LENS, outline(surface, tri), bw.plan(*coverage, 0))
+    tall = []
+    for c in (*targets, *first):
+        xy = bw.project(people.move(np.array(c.world_to_camera), skin), np.array(c.K))
+        assert (xy.min((0, 1)) > 0).all() and (xy.max((0, 1)) < [704, 1280]).all()
+        tall.append(np.ptp(xy[..., 1], axis=1).max() / 1280)
+    assert notes["radius"] <= 1.31 * notes["released_radius"]
+    if not walk and "arm" not in pose:
+        assert max(tall) > 0.7                          # not smaller than needed
+
+
 def test_the_drawings_are_the_released_ones():
     from fdanyone.geometry.cameras import project_points
     from fdanyone.skeleton.renderer import estimate_body_height, projected_body_scales, render_goliath40

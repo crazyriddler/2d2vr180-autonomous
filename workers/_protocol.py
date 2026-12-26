@@ -76,6 +76,15 @@ def cap_vram(torch, wanted=0.92, reserve_mib=600):
     return frac
 
 
+def free(torch):
+    """Gives back the memory of what is no longer used, before the next network is loaded."""
+    import gc
+
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
 def vram_peak_mib(torch):
     if torch.cuda.is_available():
         return int(torch.cuda.max_memory_allocated() // 2**20)

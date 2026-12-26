@@ -13,6 +13,7 @@ Here:
 tests/engines/test_views_net.py compares each of these with the released code.
 """
 
+import json
 import math
 
 VIEWS_PER_GROUP = 6     # videos the network draws together
@@ -25,29 +26,61 @@ TOKENS = 8192           # tokens handled at once where every token is separate
 
 # ------------------------------------------------------------------------------------------------------ the weights
 
+class TensorFile:
+    """A .safetensors file read one tensor at a time. Mapping it into memory, as is usual, makes Windows set its whole
+    size (12 GB) aside in the page file, and home computers run out of it."""
+
+    TYPES = {"BF16": "bfloat16", "F16": "float16", "F32": "float32", "F64": "float64", "I64": "int64", "I32": "int32",
+             "U8": "uint8", "BOOL": "bool"}
+
+    def __init__(self, path):
+        self.file = open(path, "rb")
+        size = int.from_bytes(self.file.read(8), "little")
+        self.items = json.loads(self.file.read(size))
+        self.notes = self.items.pop("__metadata__", None) or {}
+        self.start = 8 + size
+
+    def keys(self):
+        return self.items.keys()
+
+    def shape(self, name):
+        return self.items[name]["shape"]
+
+    def get(self, name):
+        import torch
+
+        item = self.items[name]
+        dtype, (a, b) = getattr(torch, self.TYPES[item["dtype"]]), item["data_offsets"]
+        if a == b:
+            return torch.empty(item["shape"], dtype=dtype)
+        data = bytearray(b - a)
+        self.file.seek(self.start + a)
+        if self.file.readinto(data) != b - a:
+            raise OSError(f"{self.file.name} is cut short; download it again")
+        return torch.frombuffer(data, dtype=dtype).view(item["shape"])
+
+
 class Weights:
     """The released tensors by name, with the 4-step adapter added (one tensor at a time, in float32)."""
 
     def __init__(self, checkpoint, adapter=None):
-        from safetensors import safe_open
-
-        self.base = safe_open(str(checkpoint), framework="pt", device="cpu")
+        self.base = TensorFile(checkpoint)
         self.names = set(self.base.keys())
         self.adapter, self.extra, self.used = None, {}, set()
         if adapter:
-            done = sorted(k for k in (self.base.metadata() or {}) if k.startswith("4danyone.") and "lora" in k)
+            done = sorted(k for k in self.base.notes if k.startswith("4danyone.") and "lora" in k)
             if done:
                 raise ValueError(f"this checkpoint already contains a 4-step adapter ({', '.join(done)})")
-            self.adapter = safe_open(str(adapter), framework="pt", device="cpu")
+            self.adapter = TensorFile(adapter)
             self.extra = adapter_targets(self.names, self.adapter.keys())
 
     def get(self, name, device, torch):
-        base = self.base.get_tensor(name).to(device)
+        base = self.base.get(name).to(device)
         for key in self.extra.get(name, ()):
             merged = base.to(torch.float32, copy=True)
-            delta = self.adapter.get_tensor(key).to(device).float()
+            delta = self.adapter.get(key).to(device).float()
             if ".lora_down." in key:
-                merged.addmm_(self.adapter.get_tensor(key.replace(".lora_down.", ".lora_up.")).to(device).float(), delta)
+                merged.addmm_(self.adapter.get(key.replace(".lora_down.", ".lora_up.")).to(device).float(), delta)
             else:
                 merged.add_(delta)
             base = merged.to(base.dtype)
@@ -85,10 +118,7 @@ def adapter_targets(names, keys):
 
 def load_context(path):
     """The fixed prompt, already encoded by the authors: (1, 512, 4096)."""
-    from safetensors import safe_open
-
-    with safe_open(str(path), framework="pt", device="cpu") as f:
-        return f.get_tensor("context")
+    return TensorFile(path).get("context")
 
 
 def assign(module, name, tensor):
@@ -255,7 +285,7 @@ class Views:
         self.net = net
         self.freqs = precompute_freqs_cis_3d(MODEL_DIM // NUM_HEADS)
         # the last projection of the skeleton encoder (see SkeletonEncoder)
-        project = torch.nn.Conv3d(weights.base.get_slice("pose_encoder.final_proj.weight").get_shape()[1], self.dim, 1,
+        project = torch.nn.Conv3d(weights.base.shape("pose_encoder.final_proj.weight")[1], self.dim, 1,
                                   device="meta")
         for name in ("weight", "bias"):
             assign(project, name, weights.get(f"pose_encoder.final_proj.{name}", self.device, torch).to(self.dtype))

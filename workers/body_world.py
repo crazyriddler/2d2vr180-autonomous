@@ -267,7 +267,7 @@ class Stage:
         path = (root + self.t)[:, [0, 2]]
         self.offset = np.zeros((len(points), 3))
         travel = float(np.percentile(np.linalg.norm(path - path.mean(0), axis=1), 95))
-        self.follows = travel > 0.4
+        self.follows = travel > 0.2                     # less than that stays inside the pictures (whole_body)
         if self.follows:                                # the cameras go along, without copying every step
             self.offset[:, [0, 2]] = smooth(path, 1.5, fps) - path[0]
         self.travel = travel
@@ -343,15 +343,46 @@ def cameras(on_stage, surface_on_stage, in_camera, seen, K, outlines, view_plan)
     framing = solve_clip_framing(on_stage, names(), seen_as, lambda radius, height: tuple(
         c for i, p in enumerate(levels) for c in ring(radius, height, p, plain, i)), WIDTH / HEIGHT)
     lens = reference_intrinsics(HEIGHT, WIDTH, focal_normalized=framing.focal_normalized)
-    targets = camera_grid(
-        center=np.array([centre[0], framing.target_height, centre[2]]), K=lens, radius=framing.radius,
-        target_height=framing.target_height, views_per_layer=view_plan.views_per_layer,
-        layer_pitches=view_plan.layer_pitches, start_yaw=view_plan.start_yaw, yaw_span=view_plan.yaw_span, **common)
+
+    def grid(radius, height):
+        return camera_grid(center=np.array([centre[0], height, centre[2]]), K=lens, radius=radius, target_height=height,
+                           views_per_layer=view_plan.views_per_layer, layer_pitches=view_plan.layer_pitches,
+                           start_yaw=view_plan.start_yaw, yaw_span=view_plan.yaw_span, **common)
+
+    radius, height, notes = framing.radius, framing.target_height, framing.to_dict()
+    if seen_as.label == "full_body":
+        radius, height = whole_body(surface_on_stage, grid, radius, height)
+        notes.update(radius=radius, target_height=height, released_radius=framing.radius)
     first = ()
     if view_plan.enable_rcp:
-        full = ring(framing.radius, framing.target_height, CAMERA.pitch_degrees, lens)
+        full = ring(radius, height, CAMERA.pitch_degrees, lens)
         first = tuple(full[i] for i in view_plan.rcp_camera_ids)
-    return targets, first, framing.to_dict()
+    return grid(radius, height), first, notes
+
+
+def whole_body(surface, grid, radius, height, margin=0.03, most=1.3):
+    """Aims lower or steps back as much as needed for the whole body to stay inside every picture. The released framing
+    looks at a point 1 m high from the distance at which the body fills 80 % of the picture: it cuts the feet of those
+    who sit, and the hands of those who move sideways. surface (F,V,3); grid: (radius, height) → cameras."""
+    some = surface[np.unique(np.linspace(0, len(surface) - 1, 24).astype(int))][:, ::max(1, surface.shape[1] // 1500)]
+    first = radius
+    for _ in range(12):
+        lo, hi = [], []
+        for c in grid(radius, height):
+            w2c = np.asarray(c.world_to_camera)
+            xy = project(some @ w2c[:3, :3].T + w2c[:3, 3], np.asarray(c.K)) / [WIDTH, HEIGHT]
+            lo.append(np.percentile(xy.min(1), 4, axis=0))
+            hi.append(np.percentile(xy.max(1), 96, axis=0))
+        (left, top), (right, bottom) = np.min(lo, 0), np.max(hi, 0)
+        metre = np.asarray(c.K)[1][1] / radius / HEIGHT                 # how much of the picture's height it takes
+        room = 1 - 2 * margin
+        step = max((bottom - top) / room, (0.5 - left) / (room / 2), (right - 0.5) / (room / 2))
+        low, high = bottom - (1 - margin), margin - top
+        if step <= 1.002 and low <= 0.002 and high <= 0.002 or radius >= most * first and step > 1:
+            break
+        height -= (low if low > 0 and low > high else -high if high > 0 else 0) / metre
+        radius = min(most * first, radius * max(1.0, step))
+    return float(radius), float(height)
 
 
 def as_record(camera):
@@ -432,3 +463,17 @@ def silhouette(surface, faces, K, w2c, height, width):
     for t in np.round((tri[ok] - 0.5) * 16).astype(np.int32):       # OpenCV counts from the centre of the first pixel
         cv2.fillConvexPoly(out, t, 1, shift=4)
     return out > 0
+
+
+def rough_outline(surface, record, side=320):
+    """About where a camera sees the body, quickly: the points of its skin, joined. (h,w) bool, ``side`` pixels high."""
+    import cv2
+
+    k, K, w2c = side / record["height"], np.asarray(record["K"]), np.asarray(record["w2c"])
+    out = np.zeros((side, round(record["width"] * k)), np.uint8)
+    cam = surface @ w2c[:3, :3].T + w2c[:3, 3]
+    xy = np.floor(project(cam[cam[:, 2] > 0.05], K) * k)
+    x, y = xy[(xy >= 0).all(1) & (xy[:, 0] < out.shape[1]) & (xy[:, 1] < side)].astype(int).T
+    out[y, x] = 1
+    return cv2.morphologyEx(out, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)),
+                            borderType=cv2.BORDER_REPLICATE) > 0

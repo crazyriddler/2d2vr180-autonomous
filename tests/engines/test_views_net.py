@@ -106,6 +106,24 @@ def test_blocks_waiting_in_system_memory(small):
         assert torch.equal(run(some), want)
 
 
+def test_tensors_are_read_as_the_library_does(tmp_path):
+    from safetensors.torch import save_file
+
+    made = {"a": torch.randn(3, 5, dtype=torch.bfloat16), "b": torch.arange(7), "none": torch.empty(0, 4),
+            "one": torch.tensor(2.5), "half": torch.randn(2, 2, dtype=torch.float16)}
+    save_file(made, str(tmp_path / "t.safetensors"), metadata={"who": "me"})
+    f = V.TensorFile(tmp_path / "t.safetensors")
+    assert set(f.keys()) == set(made) and f.notes == {"who": "me"} and f.shape("a") == [3, 5]
+    for k, x in made.items():
+        y = f.get(k)
+        assert y.dtype == x.dtype and torch.equal(y, x) and y.shape == x.shape
+    (tmp_path / "cut.safetensors").write_bytes((tmp_path / "t.safetensors").read_bytes()[:-3])
+    cut = V.TensorFile(tmp_path / "cut.safetensors")
+    with pytest.raises(OSError, match="cut short"):
+        for k in made:
+            cut.get(k)
+
+
 def test_the_adapter_is_added_as_released(small):
     from fdanyone.model.turbo_lora import fuse_turbo_lora
 

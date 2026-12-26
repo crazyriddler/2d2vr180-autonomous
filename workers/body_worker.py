@@ -25,17 +25,10 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _protocol import BadInput, cap_vram, emit, log, plain, progress, run, torch_env, vram_peak_mib  # noqa: E402
+from _protocol import (BadInput, cap_vram, emit, free, log, plain, progress, run, torch_env,  # noqa: E402
+                       vram_peak_mib)
 from front_worker import load_moge  # noqa: E402
 from pictures import crop, fit_side, mask_at, read_picture, save_jpg, save_png  # noqa: E402
-
-
-def free(torch):
-    import gc
-
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
 
 
 def key_frames(n, most=5):
