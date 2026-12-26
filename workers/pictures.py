@@ -52,6 +52,13 @@ def save_jpg(path, rgb, quality=97):
         f.write(data.tobytes())
 
 
+def save_jpg_plain(path, rgb, quality=92):
+    """Without OpenCV, for the runtime that does not have it."""
+    from PIL import Image
+
+    Image.fromarray(rgb).save(path, quality=quality, subsampling=0)
+
+
 def save_png(path, grey):
     import cv2
 
@@ -64,10 +71,7 @@ def save_png(path, grey):
 
 def load_cutout(stem):
     """``stem``.jpg and ``stem``.png as saved above → (H,W,3) and (H,W) uint8."""
-    import cv2
+    from PIL import Image
 
-    out = []
-    for ending, how in ((".jpg", cv2.IMREAD_COLOR), (".png", cv2.IMREAD_GRAYSCALE)):
-        with open(stem + ending, "rb") as f:
-            out.append(cv2.imdecode(np.frombuffer(f.read(), np.uint8), how))
-    return cv2.cvtColor(out[0], cv2.COLOR_BGR2RGB), out[1]
+    with Image.open(stem + ".jpg") as rgb, Image.open(stem + ".png") as grey:
+        return np.array(rgb.convert("RGB")), np.array(grey.convert("L"))

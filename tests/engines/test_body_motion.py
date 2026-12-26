@@ -91,7 +91,8 @@ def test_corrections_reach_the_splats(clip):
     before, _ = motion.carry(home, q, nodes, weights, *motion.at(4)[:2])
     # everything one centimetre to the side: no strain, and only where asked
     with torch.no_grad():
-        motion.learned["real_shift"][:] = torch.tensor([0.01, 0, 0])
+        for value in motion.learned["real_shift"]:
+            value[:] = torch.tensor([0.01, 0, 0])
     place, turn, extra = motion.at(4, real=True)
     after, _ = motion.carry(home, q, nodes, weights, place, turn)
     assert torch.allclose(after - before, torch.tensor([0.01, 0, 0]).expand(len(x), 3), atol=1e-5)
@@ -99,12 +100,13 @@ def test_corrections_reach_the_splats(clip):
     assert motion.strain(4, extra) < 1e-6
     # one handle on its own pulls at its neighbours, and the error flows back to it
     with torch.no_grad():
-        motion.learned["shift"][:, 7] = torch.tensor([0, 0.02, 0])
+        for value in motion.learned["shift"]:
+            value[7] = torch.tensor([0, 0.02, 0])
     place, turn, extra = motion.at(4)
     strain = motion.strain(4, extra)
     assert strain > 3e-4
     (strain + motion.carry(home, q, nodes, weights, place, turn)[0].square().sum()).backward()
-    assert motion.learned["shift"].grad[1, 7].abs().sum() > 0 and motion.learned["spin"].grad.abs().sum() > 0
+    assert motion.learned["shift"][1].grad[7].abs().sum() > 0 and motion.learned["spin"][1].grad.abs().sum() > 0
 
 
 def test_a_photo_is_a_clip_of_one_frame():

@@ -6,13 +6,16 @@ runtime 'photo-cu128'. Takes what body_worker.py prepared.
   3. The views of the plan are drawn in groups of six that change from step to step, so they all agree (views_net.py).
   4. Each view becomes pictures again and the person is cut out of it (matte.py).
   5. The body's own outline says whether a view shows the right body in the right place.
+  6. Sapiens2 measures the relief of the pictures, the filmed ones and the generated ones: a few per second of a clip.
 A photo enters as a clip that stands still; its views are taken at one instant, the one in which least moves.
 
-Request: {"output_dir", "rig", "body", "source", "checkpoint", "adapter", "prompt", "vae_path", "birefnet_path",
-  "clip": 121 (pictures the network draws per view; 4k+1), "seed": 42, "allow_cpu": false}
-Result: {"outputs": {"views_dir": views/, "views": views.json}, "views", "frames", "usable", "report"}
+Request: {"output_dir", "rig", "body", "source", "front_dir", "checkpoint", "adapter", "prompt", "vae_path",
+  "birefnet_path", "human_pointmap": null | file, "clip": 121 (pictures the network draws per view; 4k+1), "seed": 42, "allow_cpu": false}
+Result: {"outputs": {"views_dir": views/, "views": views.json, "relief_dir": relief/ | null}, "views", "frames", "usable",
+  "report"}
   views/VV/NNNN.jpg + .png   camera VV (rig.json, "targets"), frame NNNN: the person's own colours + outline
   views.json                 per camera: how well its outline covers the body, and the frames that cannot be trusted
+  relief/VV and relief/front/NNNN.npy   distances (h,w) float32 in metres, true in shape and only roughly in size; 0 = unknown
 """
 
 import hashlib
@@ -24,7 +27,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _protocol import (BadInput, cap_vram, emit, free, log, plain, progress, run, torch_env,  # noqa: E402
                        vram_peak_mib)
-from pictures import mask_at, save_jpg, save_png  # noqa: E402
+from pictures import fit_side, load_cutout, mask_at, save_jpg, save_png  # noqa: E402
 
 GOOD = 0.6              # part of the body that the outline of a view must cover
 
@@ -184,7 +187,7 @@ def pictures_of(req, rig, surface, latents, folder, device, torch):
                 jobs = [pool.submit(cut_out, os.path.join(where, f"{i:04d}"), alpha, colours, bw.rough_outline(surface[i], record))
                         for i, (alpha, colours) in enumerate(cut.run(f.numpy() for f in frames))]
                 found.append([j.result() for j in jobs])
-            progress(0.75 + 0.24 * (v + 1) / len(rig["targets"]), f"view {v + 1} of {len(rig['targets'])}: the person cut out")
+            progress(0.75 + 0.2 * (v + 1) / len(rig["targets"]), f"view {v + 1} of {len(rig['targets'])}: the person cut out")
     return found, float(np.mean(moved)) if moved else None
 
 
@@ -201,6 +204,53 @@ def judge(found, targets):
         out[-1]["good"] = len(out[-1]["bad_frames"]) <= 0.3 * len(frames)
     good = sum(v["good"] for v in out)
     return out, good >= max(4, 0.7 * len(out))
+
+
+def relief_of(net, rgb, outline, lens, device, torch, side=1152):
+    """The distances Sapiens2 sees in a cut-out picture, for a lens of ``lens`` pixels; 0 outside and at the edges, where
+    they jump."""
+    import cv2
+    import human_geometry as hg
+    import numpy as np
+
+    part = outline[..., None] / 255.0
+    img = fit_side((rgb * part + 128 * (1 - part)).round().astype(np.uint8), side)
+    mask = cv2.resize(outline, img.shape[1::-1], interpolation=cv2.INTER_AREA) > 150
+    box, depth = hg.crop_box(mask), np.zeros(mask.shape, np.float32)
+    if box is None:
+        return depth
+    y0, y1, x0, x1 = box
+    depth[y0:y1, x0:x1] = hg.pointmap_depth(net, img, box, lens * img.shape[1] / rgb.shape[1], torch, device)[0]
+    depth = np.where(np.isfinite(depth) & (depth > 0), depth, 0)
+    k = np.ones((5, 5), np.uint8)
+    inner = cv2.erode(mask.astype(np.uint8), k) > 0
+    jump = cv2.dilate(depth, k[:3, :3]) > 1.04 * np.maximum(cv2.erode(depth, k[:3, :3]), 1e-6)
+    return np.where(inner & ~(cv2.dilate(jump.astype(np.uint8), k[:3, :3]) > 0), depth, 0).astype(np.float32)
+
+
+def reliefs(req, rig, views, rest, folder, device, torch):
+    """Relief maps of the filmed pictures and of the good views → how many. They help the shape; without them (no model,
+    or a failure) the splats are learned from the pictures alone."""
+    import human_geometry as hg
+    import numpy as np
+
+    n, photo = rig["frames"], rig["mode"] == "photo"
+    jobs = [(req["front_dir"], "front", f, rig["front"][f]["K"][0][0]) for f in sorted({*range(0, n, 4), rest})]
+    for v, (record, view) in enumerate(zip(rig["targets"], views)):
+        if view["good"]:
+            jobs += [(os.path.join(req["output_dir"], "views", f"{v:02d}"), f"{v:02d}", f, record["K"][0][0])
+                     for f in sorted({*range(0, n, 8), rest}) if f not in view["bad_frames"]]
+    try:
+        net, _ = hg.load(req["human_pointmap"], "pointmap", device, torch)
+        for i, (where, name, f, lens) in enumerate(jobs):
+            os.makedirs(os.path.join(folder, name), exist_ok=True)
+            depth = relief_of(net, *load_cutout(os.path.join(where, f"{f:04d}")), lens, device, torch, 1152 if photo else 768)
+            np.save(os.path.join(folder, name, f"{f:04d}.npy"), depth)
+            progress(0.95 + 0.04 * (i + 1) / len(jobs), "measuring the relief of the views")
+        return len(jobs)
+    except Exception as e:  # noqa: BLE001 - an improvement, not a requirement
+        log(f"the relief of the views could not be measured ({type(e).__name__}: {str(e)[:200]})")
+        return 0
 
 
 def main(req):
@@ -226,7 +276,7 @@ def make(req, device, budget, torch):
         text = f.read()
     rig, clip = json.loads(text), int(req.get("clip") or 121)
     with np.load(req["body"]) as body:
-        points, surface = body["points"], body["surface"]
+        points, surface, rest = body["points"], body["surface"], int(body["rest"])
     source, order = np.load(req["source"], mmap_mode="r"), there_and_back(rig["frames"], clip)
 
     # an interrupted run goes on with the views it had already drawn
@@ -253,8 +303,13 @@ def make(req, device, budget, torch):
         f"overlap {report['overlap']:.0%})" + (f"; the photo moved {moved:.1f} levels" if moved is not None else ""))
     with open(os.path.join(out, "views.json"), "w", encoding="utf-8") as f:
         json.dump({"frames": rig["frames"], "views": views, "usable": usable, "report": report}, f, default=plain)
+    relief = os.path.join(out, "relief")
+    if usable and req.get("human_pointmap"):
+        free(torch)
+        report["reliefs"] = reliefs(req, rig, views, rest, relief, device, torch)
     os.remove(kept)
-    emit("result", outputs={"views_dir": folder, "views": os.path.join(out, "views.json")}, views=len(views),
+    emit("result", outputs={"views_dir": folder, "views": os.path.join(out, "views.json"),
+                            "relief_dir": relief if report.get("reliefs") else None}, views=len(views),
          frames=rig["frames"], usable=usable, report=report, vram_peak_mib=vram_peak_mib(torch))
 
 

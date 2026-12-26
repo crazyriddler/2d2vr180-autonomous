@@ -151,9 +151,10 @@ class Motion:
         self.links = t(data["links"], torch.long)
         self.span = (self.home[self.links] - self.home[:, None])
         self.size = self.span.norm(dim=-1).clamp(min=2e-3)
-        C, R = self.count(self.STEP), self.count(self.REAL_STEP)
-        self.learned = {name: torch.zeros(c, M, 3, device=device, requires_grad=True) for name, c in
-                        (("shift", C), ("spin", C), ("real_shift", R), ("real_spin", R))}
+        # one tensor per value in time: a frame only touches the values around it
+        self.learned = {name: [torch.zeros(M, 3, device=device, requires_grad=True) for _ in range(self.count(step))]
+                        for name, step in (("shift", self.STEP), ("spin", self.STEP), ("real_shift", self.REAL_STEP),
+                                           ("real_spin", self.REAL_STEP))}
 
     def count(self, step):
         return 1 if self.frames == 1 else (self.frames - 2) // step + 2

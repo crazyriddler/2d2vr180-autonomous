@@ -35,9 +35,10 @@ def prepare(folder, n, coverage):
     seen = people.move(w2c, points)
     targets, first, _ = bw.cameras(points, surface, seen, seen, K, masks * 255, plan)
     rig = {"mode": "photo" if n == 1 else "video", "frames": n, "fps": 30, "body_height": 1.8, "plan": plan.to_dict(),
+           "front": [{"height": 900, "width": 500, "K": [[1000, 0, 250], [0, 1000, 450], [0, 0, 1]]}] * n,
            "targets": [bw.as_record(c) for c in targets], "proposals": [bw.as_record(c) for c in first]}
     (folder / "rig.json").write_text(json.dumps(rig))
-    np.savez(folder / "body.npz", points=points.astype(np.float32), surface=surface.astype(np.float32), faces=skin[0][1])
+    np.savez(folder / "body.npz", points=points.astype(np.float32), surface=surface.astype(np.float32), faces=skin[0][1], rest=n - 1)
     np.save(folder / "source.npy", np.full((n, 1280, 704, 3), 90, np.uint8))
     return rig
 
@@ -187,6 +188,57 @@ def test_views_without_the_person_are_told(tmp_path, networks):
     res = networks["results"][-1]
     assert not res["usable"] and res["report"]["good_views"] == 3
     assert [v["good"] for v in json.loads((tmp_path / "views.json").read_text())["views"]] == [True, False, False, True, False, True]
+
+
+def round_things(monkeypatch):
+    """A stand-in for Sapiens2: whoever is in the crop is a half cylinder, 2 m away; returns what it was given."""
+    import human_geometry as hg
+
+    given = []
+
+    def depth(net, img, box, lens, torch, device):
+        y0, y1, x0, x1 = box
+        given.append((img.shape[:2], lens, img[0, 0].tolist()))
+        x = np.linspace(-1, 1, x1 - x0)[None]
+        return np.repeat(2 - 0.15 * np.sqrt(1 - 0.99 * x ** 2), y1 - y0, 0), lens
+
+    monkeypatch.setattr(hg, "load", lambda path, task, device, torch: (task, {}))
+    monkeypatch.setattr(hg, "pointmap_depth", depth)
+    return given
+
+
+def test_the_relief_of_the_pictures_is_measured(tmp_path, networks, monkeypatch):
+    prepare(tmp_path, 11, (6, [15], 180))
+    networks["spoil"] = {3}
+    front = tmp_path / "front"
+    front.mkdir()
+    for f in range(11):
+        a = np.zeros((900, 500), np.uint8)
+        a[100:800, 150:350] = 255
+        pictures.save_jpg(str(front / f"{f:04d}.jpg"), np.full((900, 500, 3), 90, np.uint8))
+        pictures.save_png(str(front / f"{f:04d}.png"), a)
+    given = round_things(monkeypatch)
+    W.make({**request(tmp_path, 13), "human_pointmap": "x", "front_dir": str(front)}, torch.device("cpu"), None, torch)
+    res = networks["results"][-1]
+    # the film more often than the views; the frame at rest (the last one) always; nothing of the view that failed
+    made = {p.name: sorted(int(q.stem) for q in p.iterdir()) for p in (tmp_path / "relief").iterdir()}
+    assert made == {"front": [0, 4, 8, 10], **{f"{v:02d}": [0, 8, 10] for v in (0, 1, 2, 4, 5)}}
+    assert res["outputs"]["relief_dir"] == str(tmp_path / "relief") and res["report"]["reliefs"] == 19
+    # pictures at most 768 high, over grey, with the lens to scale; distances inside the person only
+    assert given[0] == ((768, 427), pytest.approx(1000 * 427 / 500), [128, 128, 128]) and all(max(g[0]) <= 768 for g in given)
+    d = np.load(tmp_path / "relief" / "front" / "0004.npy")
+    assert d.shape == (768, 427) and d.dtype == np.float32 and d[:80].max() == 0 and d[400, 213] == pytest.approx(1.85, abs=0.01)
+    assert d[400, 128:299].astype(bool).mean() > 0.9 and d[400, 129] == 0 and d[400, 100] == 0
+
+
+def test_without_the_relief_there_are_still_views(tmp_path, networks, monkeypatch):
+    prepare(tmp_path, 1, (6, [15], 180))
+    import human_geometry as hg
+
+    monkeypatch.setattr(hg, "load", lambda *a: (_ for _ in ()).throw(FileNotFoundError("no such model")))
+    W.make({**request(tmp_path, 33), "human_pointmap": "x", "front_dir": str(tmp_path)}, torch.device("cpu"), None, torch)
+    res = networks["results"][-1]
+    assert res["usable"] and res["outputs"]["relief_dir"] is None and res["report"]["reliefs"] == 0
 
 
 def test_short_clips_go_there_and_back():

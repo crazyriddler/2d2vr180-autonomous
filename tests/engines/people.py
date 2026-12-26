@@ -86,3 +86,34 @@ def filmed_from(yaw, pitch=0.0, distance=3.0, height=1.0, about=(0.0, 0.0, 0.0))
 
 def move(w2c, x):
     return x @ w2c[:3, :3].T + w2c[:3, 3]
+
+
+def painted(surface, faces, count=30000, seed=0):
+    """Small discs on the skin, red in front, blue behind and with dark bands: what gs_render takes (torch tensors), and
+    for each one its triangle and place in it, so that the same discs can be put on the skin of another frame."""
+    import torch
+
+    r = np.random.default_rng(seed)
+    a, b, c = (surface[faces[:, i]] for i in range(3))
+    area = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2
+    pick, w = r.choice(len(faces), count, p=area / area.sum()), r.dirichlet([1, 1, 1], count)
+    rest = (surface[faces[pick]] * w[..., None]).sum(1)
+    n = np.cross(b - a, c - a)[pick]
+    colour = np.where((n[:, 2] > 0)[:, None], [0.85, 0.2, 0.15], [0.15, 0.25, 0.8])
+    colour = np.where((np.floor(rest[:, 1] / 0.12) % 2 == 0)[:, None], colour, 0.5 * colour)
+    return {"pick": pick, "w": w, "size": 0.6 * np.sqrt(area.sum() / count), "colour": torch.tensor(colour, dtype=torch.float32)}
+
+
+def picture(paint, surface, faces, K, w2c, height, width, shift=(0, 0, 0)):
+    """→ (colours (H,W,3), outline (H,W), both uint8, distances (H,W) in metres, 0 outside)."""
+    import gs_render
+    import torch
+
+    t = lambda v: torch.tensor(np.asarray(v), dtype=torch.float32)                                  # noqa: E731
+    x = (surface[faces[paint["pick"]]] * paint["w"][..., None]).sum(1) + np.asarray(shift)
+    q = torch.tensor([[1.0, 0, 0, 0]]).expand(len(x), 4)
+    rgb, cover, depth = gs_render.draw(t(x), q, torch.full((len(x), 3), paint["size"]), torch.full((len(x),), 0.99), paint["colour"],
+                                       t(K), t(w2c), height, width)
+    a = cover.clamp(max=1)
+    byte = lambda v: (v * 255).round().clamp(0, 255).byte().numpy()                                  # noqa: E731
+    return byte(rgb / a.clamp(min=1e-3)[..., None]), byte(a), torch.where(a > 0.6, depth / a.clamp(min=1e-3), 0).numpy()

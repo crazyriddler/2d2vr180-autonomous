@@ -14,7 +14,7 @@ Request: {"mode": "photo" | "video", "output_dir", "image" | "frames": [...], "f
 Result: {"outputs": {"rig": rig.json, "body": body.npz, "source": source.npy, "front_dir": front/, "check": body.jpg},
   "frames", "report"}
   rig.json   the stage, the filming camera on it (one per frame), the cameras to generate, the crop of each frame
-  body.npz   points (F,70,3) and surface (F,V,3) on the stage, faces (T,3)
+  body.npz   points (F,70,3) and surface (F,V,3) on the stage, faces (T,3), and how the skin moves (body_motion.handles)
   source.npy (F,1280,704,3) uint8: the filmed person as the view network takes them
   front/     NNNN.jpg + NNNN.png: the filmed person cropped in high resolution, own colours + outline
 """
@@ -186,6 +186,7 @@ def main(req):
 
 
 def make(req, device, torch):
+    import body_motion
     import body_world as bw
     import human_body
     import numpy as np
@@ -268,7 +269,7 @@ def make(req, device, torch):
         progress(0.86 + 0.13 * (i + 1) / n, "saving the person's pictures")
     source.flush()
     np.savez(os.path.join(out, "body.npz"), points=on_stage.astype(np.float32), surface=skin_on_stage.astype(np.float32),
-             faces=faces.astype(np.int32))
+             faces=faces.astype(np.int32), **body_motion.handles(skin_on_stage, faces))
     k = key_frames(n, 1)[0]
     check_picture(os.path.join(out, "body.jpg"), pictures[k], {"points": points[k], "surface": surface[k]}, K, faces, masks[k])
     report.update(people=most, up_from=up_from, up_share=round(share, 3), overlap=round(float(np.median(fits)), 3),
