@@ -110,7 +110,7 @@ def test_what_is_doubted_is_not_learned(scene):
         return float(trainer.look(9, 0, 3, person.place(0, False)[:2], 1, torch.full((3,), 0.5, device=DEV)))
 
     clean, spoilt, doubted = error(scene["pics"], False), error(pics, False), error(pics, True)
-    assert spoilt > 1.5 * clean and doubted < 1.05 * clean
+    assert spoilt > clean + 0.03 and doubted < clean + 0.003
 
 
 def test_copies_look_like_the_splat_they_come_from():

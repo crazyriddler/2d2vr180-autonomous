@@ -162,7 +162,7 @@ class Pose:
         import gs_render
 
         w2c = self.torch.cat([self.torch.cat([R, t[:, None]], 1), R.new_tensor([[0, 0, 0, 1]])])
-        return gs_render.draw(s["means"], s["quats"], s["scales"], s["opacity"], s["colors"], K, w2c, size, size)
+        return gs_render.draw(s["means"], s["quats"], s["scales"], s["opacity"], s["colors"], K, w2c, size, size, exact=True)
 
     def error(self, drawing, target):
         """How different a drawing is from the photo, per pixel of the subject. The outline and the colours count alike."""

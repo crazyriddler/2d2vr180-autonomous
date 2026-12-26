@@ -113,7 +113,7 @@ def picture(paint, surface, faces, K, w2c, height, width, shift=(0, 0, 0)):
     x = (surface[faces[paint["pick"]]] * paint["w"][..., None]).sum(1) + np.asarray(shift)
     q = torch.tensor([[1.0, 0, 0, 0]]).expand(len(x), 4)
     rgb, cover, depth = gs_render.draw(t(x), q, torch.full((len(x), 3), paint["size"]), torch.full((len(x),), 0.99), paint["colour"],
-                                       t(K), t(w2c), height, width)
+                                       t(K), t(w2c), height, width, exact=True)
     a = cover.clamp(max=1)
     byte = lambda v: (v * 255).round().clamp(0, 255).byte().numpy()                                  # noqa: E731
     return byte(rgb / a.clamp(min=1e-3)[..., None]), byte(a), torch.where(a > 0.6, depth / a.clamp(min=1e-3), 0).numpy()

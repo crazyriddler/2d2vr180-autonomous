@@ -259,11 +259,8 @@ class Trainer:
         if not real:
             w2c = nudged(w2c, self.views["pose"][camera])
         means, quats = placed
-        size = person.splats["size"].exp()
-        if scale > 1:                                                   # no splat may slip between the pixels
-            size = (size ** 2 + (0.3 * scale * (means.detach() @ w2c[2, :3] + w2c[2, 3])[:, None] / cam.at(frame)[0][0, 0]) ** 2).sqrt()
         colours = torch.cat([person.colours(frame), person.filmed[:, None]], 1)
-        out, cover, depth = render(means, quats, size, person.opacity(frame), colours, K, w2c, h // scale, w // scale)
+        out, cover, depth = render(means, quats, person.splats["size"].exp(), person.opacity(frame), colours, K, w2c, h // scale, w // scale)
         out, filmed = out[..., :3], out[..., 3].detach()
         if not real:
             tone = self.views["tone"][camera]

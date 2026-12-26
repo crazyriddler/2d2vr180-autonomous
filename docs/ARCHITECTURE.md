@@ -156,4 +156,4 @@ decodes the same layout):
 | `tests/unit`, `tests/integration` | the app, with stand-in workers; the player in headless Chromium | Linux and Windows CI |
 | `tests/engines` | the workers on the CPU: networks with small random weights, names and shapes against the published files, geometry on synthetic scenes | Linux CI with the exact versions of the app; Windows inside the installed runtimes (`integration`) |
 | the same, on an imaginary card (`imaginary_card.py`) | the branches that only a graphics card takes: 16 bits, autocast, and that nothing on the card meets something in RAM. Nothing about speed, memory or CUDA's own kernels | Linux CI (`engine_tests.py --card`, PyTorch 2.10) |
-| `tests/upstream` | rewritten networks against the original code, number by number | by hand, with clones of the originals |
+| `tests/upstream` | rewritten networks, and the reserve renderer of splats, against the original code, number by number | by hand, with clones of the originals |

@@ -3,8 +3,9 @@
 ``render`` uses gsplat (CUDA kernels, milliseconds per picture). Where gsplat cannot run (no CUDA, or its kernels do not
 load) the same picture comes from plain PyTorch: every splat becomes the pixels it touches, those are sorted by pixel and
 depth, and added up. It is much slower, and good for tests and as a last resort.
-Both follow gsplat's conventions: the centre of the first pixel is at (0.5, 0.5), a pixel's share is opacity · exp(-d²/2),
-at most 0.999, and shares under 1/255 are left out. Colours come out already multiplied by the coverage.
+Both follow gsplat's conventions: the centre of the first pixel is at (0.5, 0.5), every splat is a little wider than it is
+(BLUR), a pixel's share is opacity · exp(-d²/2), at most 0.999, shares under 1/255 are left out, and a pixel is done just before
+the splat that would let through less than 1/10000. Colours come out already multiplied by the coverage.
 """
 
 import math
@@ -12,6 +13,7 @@ import math
 import torch
 
 ENGINE = None           # "gsplat" or "torch"; chosen at the first drawing
+BLUR = 0.3              # pixels², added to the width of every splat so that none falls between two pixels; the VR player does it too
 
 
 def engine(device):
@@ -42,7 +44,7 @@ def render(means, quats, scales, opacity, colours, K, w2c, height, width, near=0
         from gsplat import rasterization
 
         out, alpha, _ = rasterization(means, quats, scales, opacity, colours, w2c[None], K[None], width, height,
-                                      near_plane=near, render_mode="RGB+D", sh_degree=None, packed=True)
+                                      near_plane=near, eps2d=BLUR, render_mode="RGB+D", sh_degree=None, packed=True)
         return out[0, ..., :-1], alpha[0, ..., 0], out[0, ..., -1]
     return draw(means, quats, scales, opacity, colours, K, w2c, height, width, near)
 
@@ -55,17 +57,19 @@ def rotation(q):
                         2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1).unflatten(-1, (3, 3))
 
 
-def draw(means, quats, scales, opacity, colours, K, w2c, height, width, near=0.02):
-    """``render`` in plain PyTorch."""
+def draw(means, quats, scales, opacity, colours, K, w2c, height, width, near=0.02, exact=False):
+    """``render`` in plain PyTorch. exact: the splats as wide as they are, and pixels that are never done."""
     cam = means @ w2c[:3, :3].T + w2c[:3, 3]
     ahead = (cam[:, 2] > near).nonzero()[:, 0]
     cam, z = cam[ahead], cam[ahead, 2]
     u, v = K[0, 0] * cam[:, 0] / z + K[0, 2], K[1, 1] * cam[:, 1] / z + K[1, 2]
+    # far out of the picture the slant is that of its surroundings: there the projection of a splat's shape is only approximate
+    x, y = (torch.minimum(torch.maximum(cam[:, i] / z, (-0.15 * size - K[i, 2]) / K[i, i]), (1.15 * size - K[i, 2]) / K[i, i])
+            for i, size in enumerate((width, height)))
     zero = torch.zeros_like(z)
-    J = torch.stack([K[0, 0] / z, zero, -K[0, 0] * cam[:, 0] / z ** 2, zero, K[1, 1] / z, -K[1, 1] * cam[:, 1] / z ** 2],
-                    -1).unflatten(-1, (2, 3))
-    M = J @ w2c[:3, :3] @ rotation(quats[ahead]) * scales[ahead, None]
-    a, b, c = (M[:, 0] ** 2).sum(-1), (M[:, 0] * M[:, 1]).sum(-1), (M[:, 1] ** 2).sum(-1)
+    J = torch.stack([K[0, 0] / z, zero, -K[0, 0] * x / z, zero, K[1, 1] / z, -K[1, 1] * y / z], -1).unflatten(-1, (2, 3))
+    M, blur = J @ w2c[:3, :3] @ rotation(quats[ahead]) * scales[ahead, None], 0 if exact else BLUR
+    a, b, c = (M[:, 0] ** 2).sum(-1) + blur, (M[:, 0] * M[:, 1]).sum(-1), (M[:, 1] ** 2).sum(-1) + blur
     det = (a * c - b * b).clamp(min=1e-12)
     inverse = torch.stack([c / det, -b / det, a / det], -1)
 
@@ -115,7 +119,10 @@ def draw(means, quats, scales, opacity, colours, K, w2c, height, width, near=0.0
     # what the splats in front let through: a running sum of logarithms, restarted at every pixel
     through = torch.log1p(-share.double())
     before = through.cumsum(0) - through
-    weight = share * torch.exp(before - before[first][group]).to(share.dtype)
+    before = before - before[first][group]
+    weight = share * torch.exp(before).to(share.dtype)
+    if not exact:
+        weight = weight * (before.detach() + through.detach() > math.log(1e-4))
     values = torch.cat([colours[ahead][who], torch.ones_like(z[who])[:, None], z[who][:, None]], 1) * weight[:, None]
     out = torch.zeros(height * width, values.shape[1], device=z.device, dtype=values.dtype).index_add(0, pixel, values)
     return out[:, :-2].view(height, width, -1), out[:, -2].view(height, width), out[:, -1].view(height, width)

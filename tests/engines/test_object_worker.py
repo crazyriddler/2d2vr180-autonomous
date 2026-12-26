@@ -45,7 +45,7 @@ def taken(s, yaw, pitch, t, unit=1.0):
     K = torch.tensor([[F, 0, W_ / 2], [0, F, H / 2], [0, 0, 1]], device=DEV)
     w2c = torch.eye(4, device=DEV)
     w2c[:3, :3], w2c[:3, 3] = R, torch.tensor(t, device=DEV)
-    rgb, cover, depth = gs_render.draw(s["means"], s["quats"], s["scales"], s["opacity"], s["colors"], K, w2c, H, W_)
+    rgb, cover, depth = gs_render.draw(s["means"], s["quats"], s["scales"], s["opacity"], s["colors"], K, w2c, H, W_, exact=True)
     a = cover.clamp(max=1)
     byte = lambda v: (v * 255).round().clamp(0, 255).byte().numpy()                                 # noqa: E731
     return byte(rgb / a.clamp(min=1e-3)[..., None] * (a > 0)[..., None]), byte(a), torch.where(a > 0.5, depth / a.clamp(min=1e-3), 0).numpy() * unit, R
@@ -129,7 +129,7 @@ def test_a_photo_becomes_an_object(tmp_path, monkeypatch):
     K = torch.tensor([[F, 0, W_ / 2], [0, F, H / 2], [0, 0, 1]])
     assert r["camera"]["fx"] == pytest.approx(F) and r["count"] == len(b["means"]) == 2 * len(s["means"]) and r["report"]["kept"] == 1 and given["e"] < 0.1
     t = {k: torch.from_numpy(b[k]) for k in ("means", "quats", "scales", "opacity", "colors")}
-    out, cover, depth = gs_render.draw(t["means"], t["quats"], t["scales"], t["opacity"], t["colors"], K, torch.eye(4), H, W_)
+    out, cover, depth = gs_render.draw(t["means"], t["quats"], t["scales"], t["opacity"], t["colors"], K, torch.eye(4), H, W_, exact=True)
     ok = (cover.numpy() > 0.9) & (a > 230)
     assert matte.overlap(cover.numpy() > 0.5, a > 127) > 0.93
     assert np.abs((depth / cover).numpy()[ok] - metres[ok]).mean() < 0.03 and r["report"]["scale"] == pytest.approx(unit, abs=0.03)
