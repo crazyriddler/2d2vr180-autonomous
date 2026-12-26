@@ -117,7 +117,7 @@ class MainWindow(QMainWindow):
 
         self.paths = app_paths().ensure()
         self.settings = Settings.load()
-        self.ctx = BackendContext(ModelManager(), RuntimeManager(), self.settings.license_profile)
+        self.ctx = BackendContext(ModelManager(), RuntimeManager())
         self.hw = None
         self.queue = JobQueue(self.ctx, lambda: self.hw)
         self.installer = ComponentInstaller(self.ctx, lambda: self.settings.hf_token)

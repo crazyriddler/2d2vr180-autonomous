@@ -5,6 +5,7 @@ importable; elsewhere they are skipped. No model weights are used."""
 import gzip
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -13,6 +14,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "workers"))
 collect_ignore_glob = [] if importlib.util.find_spec("torch") else ["test_*.py"]
+
+
+def pytest_sessionfinish(session):
+    """In the app's own environments (scripts/engine_tests.py) everything can run: a skipped test means that something is missing."""
+    shown = session.config.pluginmanager.get_plugin("terminalreporter")
+    if os.environ.get("TWOD2VR_ALL_ENGINE_TESTS") and shown and shown.stats.get("skipped"):
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.fixture(scope="session")

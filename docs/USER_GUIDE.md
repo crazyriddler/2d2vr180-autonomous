@@ -1,15 +1,17 @@
 # 2D2VR — User guide
 
-2D2VR turns **photos into 3D Gaussian splats** and **videos into splat videos** that you walk into in VR.
+2D2VR turns **photos into 3D Gaussian splats** and **videos into splat videos** that you look at in VR.
+You choose how far you want to walk around them: from the **front**, from **180°** or from **360°**.
 Everything runs on your own computer: nothing you process is uploaded anywhere.
 
 ## Requirements
 
 - Windows 10 (build 19041+) or Windows 11, 64-bit
-- An NVIDIA GPU with a recent driver (target: RTX 4080 16 GB; 8 GB+ works). Driver 570 or newer.
-- 16 GB of RAM (32 GB recommended for Quality on very large photos)
-- About 40 GB of free disk space for the engines and models, plus space for your results
-  (a splat video takes 2-5 GB per minute)
+- An NVIDIA graphics card, made for an RTX 4080 (16 GB). Front and objects need 8 GB, people from the sides need 16 GB.
+  Driver 570 or newer.
+- 32 GB of RAM for people from the sides; 16 GB is enough for the rest
+- About 50 GB of free disk space for everything, or 10 GB for Front only (without its optional parts), plus space for your
+  results (a splat video takes 5-12 GB per minute)
 - Internet access **only** for the one-time download of the engines and models
 
 You do **not** need Python, CUDA, Git, Conda, Visual Studio or anything else.
@@ -18,90 +20,95 @@ You do **not** need Python, CUDA, Git, Conda, Visual Studio or anything else.
 
 1. Download `2D2VR-<version>-setup.exe` from the GitHub release (or the portable ZIP).
 2. Run it. It installs for your user only; no administrator rights are needed.
-   - It replaces 2D2VR180 1.x if it is installed.
-   - Your downloaded models and results are kept: the data folder `%LOCALAPPDATA%\2D2VR180` is renamed to
-     `%LOCALAPPDATA%\2D2VR` on first start.
+   - It replaces older versions. Your results and the models that are still used are kept.
 3. Start **2D2VR** from the Start menu.
 
 ## First start: install the components
 
-On first start the app offers to install the recommended components. **Install recommended** installs
-everything Real 3D uses; you do not need to pick anything.
+Two ways:
+- **Create page**: choose what you want to make. A line at the top says what it needs and how big it is; **Install** gets just that.
+- **Components page**: **Install everything**.
 
-| Component | What it does | Size |
+| Component | For | Size |
 |---|---|---|
-| Real 3D engine | runs the models below on your GPU | ~5.5 GB |
-| Real 3D renderer | draws the splat on the GPU (gsplat): the fit to the photo (Auto, Quality), the views sheet | ~3 GB |
-| Apple SHARP | the 3D Gaussians of every photo and video frame (**research licence**) | ~2.5 GB |
-| MoGe-3 Large | measured depth, lens and real-world scale | 1.5 GB |
-| MoGe-3 Giant | photos in Auto and Quality: the most accurate depth | 5 GB |
-| Apple Depth Pro | photos in Auto and Quality: a second measured depth, sharp edges, lens check (**research licence**) | 1.9 GB |
-| YuNet face finder | the eyes of the people, for the real-world size | 0.2 MB |
-| Sapiens2 body parts + 3D shape of people | real noses and faces instead of flat ones | 1.6 + 6.5 GB |
-| Sapiens2 surface normals of people | photos in Auto and Quality: folds of clothes, fingers, the relief of a face | 6.2 GB |
+| Main engine | everything | 5.5 GB |
+| Splat trainer | people; optional for the rest (it corrects the colours against the photo) | 3 GB |
+| MoGe-3 Large: distances in metres and the lens | everything | 1.5 GB |
+| MoGe-3 Giant: the same, more accurate | optional: photos in Standard and Maximum | 5 GB |
+| InfiniSplat: fine relief and splats | Front, and keeping the scene around a person or object | 2.7 GB |
+| Sapiens2 body parts: where the people are | people; optional for Front | 1.6 GB |
+| Sapiens2 3D shape: faces, folds and hands | optional: Front and people. Recommended if there are people | 6.5 GB |
+| BiRefNet: cut-outs | people and objects | 0.4 GB |
+| SAM 3D Body: the body | people | 2.8 GB |
+| 4DAnyone: the person from all around | people | 15.5 GB |
+| Idol: whole objects and animals | objects | 4.7 GB |
 
-Every model shows its licence before downloading. Downloads resume if interrupted and are verified
+Every model shows its licence before it is downloaded. Downloads go on where they stopped if they are interrupted, and are verified
 (SHA256) before use.
 
-**Old downloads.** The Components page lists the models and engines this version no longer uses with a
-**Delete them** button:
-- from 2.0.0-rc8 and before: the AI painter engine and Qwen-Image-Edit, about 36 GB;
-- from 1.x: VGGT, MoGe-2, Wan 2.2, LaMa and the multi-view engine, up to about 45 GB.
+**Models of older versions** (SHARP, Depth Pro, the surface normals of Sapiens2, YuNet… about 11 GB from 2.0) are not used any more: the
+Components page lists them with a **Delete them** button.
 
-## Make something
+## What do you want to see?
 
-1. Open **Create** and drop photos or videos (or click to browse). Each file becomes its own result.
-2. **Quality** (the box under it says what each one does):
+Drop photos or videos on the **Create** page (or click to browse) and choose:
 
-   | | Photos | Videos |
-   |---|---|---|
-   | **Fast** (~45 s a photo, ~2 s a frame) | MoGe-3 depth once, people's own 3D shape, clean depth edges, every splat at the measured depth | ~330 000 splats per frame, depth at 768 px; people's shape, clean edges and every splat placed, as in every mode |
-   | **Auto** (~2 min, ~3 s a frame, recommended) | + MoGe-3 Giant three times joined to Apple Depth Pro (truer shape and lens), fine relief from surface normals (faces, fingers, folds of clothes), the splat fitted to the photo (sharper texture) | ~470 000 splats per frame, depth at 1024 px: sharper |
-   | **Quality** (~5 min, ~5 s a frame) | + maximum detail: the photo worked at 3072 px (4608 px from 24 MP), the depth and SHARP on parts of it, 2.5-6x the splats (heavier in VR); a longer, finer fit to the photo | ~740 000 splats per frame, depth at 1536 px, + fine relief from surface normals |
+| | What you get | Works with |
+|---|---|---|
+| **Front** | What the camera saw, with real depth and volume. You see it in stereo and can move your head; behind things there is nothing. The fastest and the most faithful | any photo or video |
+| **180°** | A person, from their front and both sides | photos, and 4 to 5 seconds of video, of one person |
+| **360°** | A person, back included; or a whole object or animal | the same, and photos of objects and animals |
 
-   Times are for an RTX 4080 and a 24 MP photo or a 1080p video.
-3. **Eye distance (IPD)**: the real-world size of the scene is set from the eyes of the people in it, scaled
-   to be this far apart (adults 56-70 mm, 63 on average).
-   - If people look too big in VR, lower it; too small, raise it.
-   - In VR you can also resize everything with the controller buttons (below).
-4. **Videos → splat video**:
-   - *Start at* and *Length* choose the part of the video.
-   - *Frames per second*: by default the video's own rate, up to 24.
-5. Press **Generate**. Jobs run one after the other; the log shows every step.
+What the camera did not see **is imagined by an AI**. It is plausible, not real: the back of a jacket will be *a* back that fits.
 
-### What Real 3D does with a photo
+- **Of whom**. *Automatic*: a person if there is one; if not, the main object or animal of the photo.
+  Objects always come out whole, also with 180°.
+- **Around them**. *Only the subject*: with nothing around, the cleanest to walk around. *Keep the scene*: they stand in their scene,
+  made as in Front; what they hid of it is only a soft filling.
+- **Quality**, with its time on the page. Times on an RTX 4080 (**estimates**, not measured yet):
 
-Every mode:
-- Uses your photo's real lens (EXIF), checked against what the depth models see: a zoomed or cropped photo
-  whose EXIF still names the full lens is caught.
-- Measures its metric depth with MoGe-3.
-- Gives people their real 3D shape (Sapiens2, a model trained only on humans).
-- Sends every pixel next to a depth edge to the near or the far surface, so no splats float in between.
-- Sets the real-world size from the people's eyes (or from the human model when there are no faces).
-- Places Apple SHARP's 3D Gaussians of the photo at that depth: SHARP's sharpness with true geometry.
+| | Preview | Standard | Maximum |
+|---|---|---|---|
+| Photo, Front | 35 s | 1.5 min | 3 min |
+| Photo, person 180° | 5 min | 20 min | 35 min |
+| Photo, person 360° | 8 min | 30 min | 50 min |
+| Photo, object 360° | 1.5 min | 2.5 min | 5 min |
+| Video, Front, 10 s at 30 frames per second | 5 min | 8 min | 12 min |
+| Video, person 180°, 4 s | 13 min | 25 min | 40 min |
+| Video, person 360°, 4 s | 20 min | 35 min | 55 min |
 
-Auto and Quality also:
-- Measure the depth with MoGe-3 Giant three times (the photo, its mirror image, a coarser pass) and with a
-  second model, Apple Depth Pro, and join them (Depth Pro draws the sharpest edges).
-- Add the fine relief the depth models smooth away, from surface normals (MoGe-3's; Sapiens2's for people).
-- Fit the splat to the photo seen from its own camera (colours, opacities, sizes; nothing moves).
+  Keeping the scene adds 1 to 5 minutes. **Start with Standard**: Maximum takes much longer for a smaller step.
+- **Videos**. *Start at* and *Length* choose the part of the video. In Front you can also lower the *Frames per second*, which makes
+  it faster and smaller. 180° and 360° always use the video's own rate and at most the next 121 frames (4 to 5 seconds): choose where
+  they start.
 
-Nothing the photo does not show is invented: what is hidden behind people and objects stays empty.
+Press **Generate**. Jobs run one after the other; the log shows every step.
 
-### What a splat video is
+### For good results from the sides
 
-Every frame of the video made like a photo in Fast (the slower photo steps would take minutes per frame),
-in one file with the video's sound:
+- **One person**, whole or from the hips up, well lit, not cut by the edge and not hidden by things. With several, the largest and most
+  central one is used.
+- In a video: one shot, without cuts. If the person turns, better: what the camera saw is always worth more than what is imagined.
+- Look first at **`views.jpg`** in the result: the views as the AI drew them. Those with a red frame did not match the body and were not
+  used.
+- A photo of a person with *An object or animal* takes 2.5 minutes instead of 20 or 30. Good for a quick look or for figures and
+  statues; the face and the clothes will be less faithful.
 
-- The lens and the real-world size are measured once for the whole clip, so the scene does not "breathe".
-- Each frame's depth is matched to the previous frame's where the picture did not change, which removes the
-  small jumps of depth estimated one frame at a time.
-- Pixels next to a depth edge go to the person or to the background, never in between, so no splats float
-  between them (in every mode).
-- **It is slow but steady**: about 2-5 s per frame on an RTX 4080, by quality mode.
-  - A minute of video at 24 fps takes 50 minutes (Fast) to 2 hours (Quality).
-  - Memory use stays the same however long the video is: frames are written to disk as they are made.
-  - If the GPU runs out of memory, the job continues from the last finished frame with lighter settings.
+### How each one works
+
+**Front.** MoGe-3 measures the picture in metres and finds its lens (the one written in the photo is checked against it). Sapiens2 gives
+people their own relief. InfiniSplat draws the fine relief and the edges on that measurement and turns it into splats: up to 0.6, 1.5
+or 3.5 million for a photo, and about 256,000, 502,000 or 655,000 in every frame of a video. A photo is then corrected against its own
+pixels. A narrow strip goes on behind the silhouettes, so that moving your head opens no gaps. In a video the size, the lens and the
+depth are kept steady from one frame to the next.
+
+**A person.** The body is measured (skeleton and skin). 4DAnyone draws what 6 to 48 cameras around the person would have seen, **all at
+once and from known places**, so that they agree with each other. Each view is checked against the body and the bad ones are thrown
+away. Then the splats are laid on the measured surface and learn from those views and, above all, from your photo or video at its full
+resolution. In a video they are carried by the body.
+
+**An object or animal.** It is cut out, Idol imagines it whole, and the place from which the photo saw it is found, so that it stands
+where it was and at its size. In Maximum it is imagined three times, and the one that looks most like the photo stays.
 
 ## Results
 
@@ -118,12 +125,11 @@ in one file with the video's sound:
 | `scene.splv` | the splat video, with the sound (videos) |
 | `scene.ply` | the splat (photos) or the first frame (videos), standard 3DGS format |
 | `scene.splat` | the same in the compact web format |
-| `views_sheet.png` | the splat seen from a few moved positions (photos) |
-| `people_shape.png` | the people's relief: the scene's depth, with their own shape, and the splats as made |
-| `relief.png` | the photo's depth at each step, shaded: MoGe-3, + Depth Pro, + people, final (normals, edges) |
-| `compare_normal_detail.ply` | Quality: the same photo without maximum detail, for comparison |
-| `compare_sharp_alone.ply` | Auto and Quality: SHARP without the measured depth, for comparison (photos) |
-| `../run_report.json` | every detail of the run: models, timings, scale, warnings |
+| `views_sheet.png`, `around.jpg` | the result seen from a few places, or from all around |
+| `views.jpg` | the views of the person as the AI drew them (red frame: not used) |
+| `body.jpg` | the body that was found: skin, skeleton and outline |
+| `relief.png` | the measured depth, shaded: as measured, and as used |
+| `../run_report.json` | every detail of the run: models, timings, what was seen and what was imagined, warnings |
 
 ## View in VR
 
@@ -154,29 +160,32 @@ The player opens in **Google Chrome** or **Microsoft Edge** on this PC. It is se
 
 ## Settings
 
-- **Licence profile**: *Personal / research use* (default) or *Commercial use*. Real 3D needs Apple SHARP,
-  whose licence is research-only, so it does not run in the Commercial profile.
-- **CPU mode**: lets the engines run without an NVIDIA GPU (extremely slow; for testing only).
 - **Also copy results to**: a folder where every result is copied when it is done.
 - **Data folder**: set the environment variable `TWOD2VR_HOME` before starting the app to use another drive.
+
+What the app makes is for **personal and research use**: MoGe-3, which measures every photo and video, does not allow commercial use, and
+neither do parts of 4DAnyone and Sapiens2. The Components page shows the licence of each model.
 
 ## Command line
 
 `2d2vr-cli.exe` does everything the app does:
 
 ```
-2d2vr-cli doctor                      # GPU / driver / FFmpeg
-2d2vr-cli backends                    # what can run here, and why not
-2d2vr-cli run photo.jpg --ipd-mm 60   # a photo's Real 3D splat
+2d2vr-cli doctor                                  # graphics card, driver, FFmpeg
+2d2vr-cli backends                                # what can run here, and why not
+2d2vr-cli run photo.jpg                           # Front, Standard
+2d2vr-cli run photo.jpg --coverage full --quality preview
+2d2vr-cli run cat.jpg --coverage full --subject object --background scene
 2d2vr-cli run clip.mp4 --video-seconds 20 --video-fps 15
+2d2vr-cli run clip.mp4 --coverage half --video-start 12.5
 2d2vr-cli view-vr result\export\scene.splv --size 0.9
 ```
 
 ## Troubleshooting
 
 - **A job fails**: the message says why; Diagnostics and the job's `run_report.json` have the details.
-- **Out of GPU memory**: close other GPU programs (games, browsers with many tabs). Splat videos continue
-  with lighter settings by themselves.
+- **No person is found**, or **too few of the drawn views show them as they are**: see *For good results from the sides*, or use Front.
+- **Out of memory on the graphics card**: close other programs that use it (games, browsers with many tabs). Every step is tried again
+  with less before giving up, and the report says so.
 - **"ENTER VR" is missing**: use Chrome or Edge, and start Quest Link / SteamVR before opening the page.
-- **People look too big or too small**: lower or raise the eye distance and make it again, or resize with
-  A/B in VR.
+- **People look too big or too small**: resize them with A/B in VR.

@@ -1,14 +1,15 @@
 """Object engine (2D2VR 3.0): a photo of one thing, or of one animal, as splats from all sides - runtime 'photo-cu128'.
 
-TripoSplat (triposplat.py) imagines the whole object from one picture, in a cube of its own. The photo then says where the
-object is, how big, and what it really looks like:
+Idol (idol.py) imagines the whole object from one picture, in a cube of its own. The photo then says where the object is, how
+big, and what it really looks like:
   1. BiRefNet cuts the subject out; MoGe-3 measures the photo: its lens, and how far the subject is.
-  2. TripoSplat makes up to 262,144 splats of the subject, the sides nobody photographed included.
+  2. Idol makes up to a million splats of the subject, the sides nobody photographed included. It can imagine it several times:
+     the one that looks most like the photo stays.
   3. The object is looked at from all around until it looks like the photo (Pose), and put there in metres.
 fit_worker.py then corrects the splats that the photo shows.
 
-Request: {"output_dir", "image", "fov_x": null | degrees, "moge_path", "birefnet_path", "flow_path", "decoder_path", "dino_path",
-  "vae_path", "splats": 262144, "steps": 20, "guidance": 3.0, "seed": 42, "moge_max_side": 1536, "allow_cpu": false}
+Request: {"output_dir", "image", "fov_x": null | degrees, "moge_path", "birefnet_path", "denoiser_path", "octree_path", "splats_path",
+  "dino_path", "vae_path", "splats": 524288, "steps": 50, "tries": 1, "guidance": 3.0, "seed": 42, "moge_max_side": 1536, "allow_cpu": false}
 Result: {"outputs": {"splats": object.npz, "mask": mask.png, "around": around.jpg}, "camera", "count", "report"}
 The splats are in the frame of the photo's camera. Provenance: "inferred" what the photo shows, "generated" the rest.
 """
@@ -21,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _protocol import BadInput, cap_vram, emit, free, log, progress, run, torch_env, vram_peak_mib  # noqa: E402
 from pictures import fit_side, read_picture, save_jpg, save_png  # noqa: E402
 
-FEWEST, MOST = 32_768, 262_144              # splats TripoSplat can make
+LIGHT = 262_144                             # splats of the object while its place is looked for
 
 
 # --------------------------------------------------------------------------------------------- the subject on its own
@@ -49,35 +50,41 @@ def cut_out(img, path, device, torch):
     return np.where(close > 0, a, 0).astype(np.uint8), c
 
 
-def imagine(req, rgba, device, torch):
-    """TripoSplat, one network at a time → {"means" (N,3) in a unit cube with z up, "scales", "quats", "colors", "opacity"}."""
-    import numpy as np
-    import triposplat as ts
-    from PIL import Image
+def imagine(req, rgba, judge, device, torch):
+    """Idol, one network at a time. rgba: the subject cut out of the photo; judge(splats, camera) → (how far they are from the photo,
+    whatever else it knows of them). → the splats of the closest try, in a cube of side 1 with z up; what judge knows of it; notes"""
+    import idol
 
-    half, brain = (torch.float16, torch.bfloat16) if device.type == "cuda" else (torch.float32, torch.float32)
+    half, brain = device.type == "cuda", torch.bfloat16 if device.type == "cuda" else torch.float32
     chance = torch.Generator(device=device).manual_seed(int(req.get("seed", 42)))
-    count = min(MOST, max(FEWEST, int(req.get("splats", MOST)))) // 32 * 32
-    picture = ts.preprocess_image(Image.fromarray(np.pad(rgba, ((8, 8), (8, 8), (0, 0)))), None)
-    progress(0.32, "studying the object")
-    dino, vae = ts.load_dinov3(req["dino_path"], device, brain), ts.load_vae_encoder(req["vae_path"], device, brain)
-    cond = ts.encode_image(picture, dino, vae, generator=chance)
+    count = min(idol.MOST, max(idol.FEWEST, int(req.get("splats", 524_288)))) // idol.EACH
+    steps, tries = max(2, int(req.get("steps", 50))), max(1, int(req.get("tries", 1)))
+    progress(0.3, "studying the object")
+    dino, vae = idol.encoders(req["dino_path"], req["vae_path"], device, brain)
+    seen = idol.seen_by(idol.framed(rgba), dino, vae, chance)
     del dino, vae
     free(torch)
-    progress(0.38, "loading the object model")
-    flow = ts.load_flow_model(req["flow_path"], device, half)
-    latent = ts.sample_latent(flow, cond, steps=int(req.get("steps", 20)), guidance_scale=float(req.get("guidance", 3.0)), shift=3.0,
-                              generator=chance, callback=lambda i, n: progress(0.4 + 0.35 * i / n, f"imagining the whole object, {i} of {n}"))
-    del flow, cond
+    progress(0.35, "loading the object model")
+    net, ideas = idol.network(idol.Denoiser, idol.DENOISER, req["denoiser_path"], device, half), []
+    for k in range(tries):
+        what = "imagining the whole object" + (f", {k + 1} of {tries}" if tries > 1 else "")
+        ideas.append(idol.imagine(net, seen, steps, float(req.get("guidance", 3.0)), chance=chance,
+                                  tick=lambda i, n: progress(0.38 + 0.37 * (k + i / n) / tries, f"{what}: step {i} of {n}")))
+    del net
     free(torch)
-    decoder = ts.load_decoder(req["decoder_path"], device, half)
-    with torch.no_grad():
-        g = decoder.decode(latent["latent"], num_gaussians=count)
-    del decoder
-    free(torch)
-    return {"means": g.get_xyz.float(), "scales": g.get_scaling.float().expand(-1, 3), "opacity": g.get_opacity.float().reshape(-1),
-            "quats": torch.nn.functional.normalize(g._rotation.float() + g.rots_bias, dim=1),
-            "colors": (g._features_dc.float().reshape(-1, 3) * 0.28209479177387814 + 0.5).clamp(0, 1)}
+    octree = idol.network(idol.Octree, idol.OCTREE, req["octree_path"], device, half)
+    painter = idol.network(idol.Splats, idol.SPLATS, req["splats_path"], device, half)
+    make = lambda latent, points: painter(octree.scatter(latent, points, chance), latent)          # noqa: E731
+    verdicts, light = [], min(count, LIGHT // idol.EACH)
+    for k, (latent, camera) in enumerate(ideas):
+        progress(0.75 + 0.15 * k / tries, "finding where the photo was taken from")
+        verdicts.append(judge(make(latent, light), idol.camera_of(camera)))
+    best = min(range(tries), key=lambda k: verdicts[k][0])
+    if tries > 1:
+        log(f"the object was imagined {tries} times; number {best + 1} looks most like the photo (differences: "
+            + ", ".join(f"{v[0]:.3f}" for v in verdicts) + ")")
+    s = verdicts[best][1].s if count == light else make(ideas[best][0], count)
+    return s, verdicts[best][1:], {"differences": [round(v[0], 4) for v in verdicts], "kept": best + 1}
 
 
 # -------------------------------------------------------------------------------------------- where the photo saw it from
@@ -198,28 +205,38 @@ class Pose:
             opt.step()
         return best
 
-    def find(self, tick=lambda done: None):
-        """→ R (3,3), t (3,): the object in the frame of the photo's camera, still in its own size; how well it fits."""
+    def roughly(self, guess=None):
+        """→ R (3,3), t (3,), how different it still is. guess: (yaw, pitch) in degrees, a place that is worth a try too."""
         torch = self.torch
         R = looking(range(0, 360, 15), (-15, 0, 15, 30, 50, 75), self.device, torch)
+        if guess:
+            R = torch.cat([looking(*([v] for v in guess), self.device, torch), R])
         t = torch.cat([self.distance(r) for r in R.split(8)])
         target, K = self.target(64)
         few = self.few if len(self.few["means"]) <= 12_000 else self.some(12_000)
         with torch.no_grad():
             e = torch.stack([self.error(self.draw(few, r, p, K, 64), target) for r, p in zip(R, t)])
-        tick(0.3)
-        # the best of the whole circle, but not neighbours of each other
-        order, picked = e.argsort().tolist(), []
+        # the guess, and the best of the whole circle, but not neighbours of each other
+        order, picked = e.argsort().tolist(), [0] if guess else []
         for i in order:
             if len(picked) < 6 and all(float((R[i].mT @ R[j]).diagonal().sum()) < 1 + 2 * math.cos(math.radians(25)) for j in picked):
                 picked.append(i)
         tries = sorted((self.improve(R[i], t[i], 96, 40, few) for i in picked), key=lambda b: b[2])
-        tick(0.6)
-        tries = sorted((self.improve(*b[:2], 192, 60, self.few) for b in tries[:2]), key=lambda b: b[2])
-        tick(0.8)
-        size = int(min(512, max(96, self.square[2])))
-        R1, t1, _ = self.improve(*tries[0][:2], size, 60, self.s)
-        target, K = self.target(size)
+        return min((self.improve(*b[:2], 192, 60, self.few) for b in tries[:2]), key=lambda b: b[2])
+
+    def exactly(self, R, t):
+        """→ R, t: the object in the frame of the photo's camera, still in its own size; how well it fits; the last drawing."""
+        torch, size, found = self.torch, int(min(512, max(96, self.square[2]))), None
+        while found is None:
+            try:
+                found = self.improve(R, t, size, 60, self.s)
+            except torch.cuda.OutOfMemoryError:
+                if size <= 192:
+                    raise
+            if found is None:                                       # outside the handler, which holds on to the memory
+                free(torch)
+                size = max(192, round(size * 0.75))
+        (R1, t1, _), (target, K) = found, self.target(size)
         with torch.no_grad():
             rgb, cover, depth = self.draw(self.s, R1, t1, K, size)
         a, b = cover > 0.5, target[..., 3] > 0.5
@@ -250,15 +267,16 @@ def move(s, R, t, scale, torch):
     return dict(s, means=(s["means"] @ R.T + t) * scale, scales=s["scales"] * scale, quats=bm.after(q.expand(len(s["quats"]), 4), s["quats"]))
 
 
-def shown(s, K, height, width, torch, most=1024):
-    """Which splats the photo's camera sees."""
+def shown(s, light, K, height, width, torch, most=1024):
+    """Which splats of s the photo's camera sees. light: the same object, with fewer splats if s has many: it is what is drawn."""
     import gs_render
 
     k = min(1.0, most / max(height, width))
     h, w = round(height * k), round(width * k)
     Ks = torch.tensor([[K[0][0] * k, 0, K[0][2] * k], [0, K[1][1] * k, K[1][2] * k], [0, 0, 1]], dtype=torch.float32, device=s["means"].device)
     with torch.no_grad():
-        _, cover, depth = gs_render.draw(s["means"], s["quats"], s["scales"], s["opacity"], s["colors"], Ks, torch.eye(4, device=Ks.device), h, w)
+        _, cover, depth = gs_render.draw(*(light[k] for k in ("means", "quats", "scales", "opacity", "colors")), Ks,
+                                         torch.eye(4, device=Ks.device), h, w)
         x, y, z = s["means"].unbind(1)
         u, v = ((p / z.clamp(min=1e-6) * Ks[i, i] + Ks[i, 2]).floor().long() for i, p in enumerate((x, y)))
         at = v.clamp(0, h - 1) * w + u.clamp(0, w - 1)
@@ -324,26 +342,31 @@ def make(req, device, torch):
     rows, cols = np.flatnonzero((mask > 0).any(1)), np.flatnonzero((mask > 0).any(0))
     edge = round(0.05 * max(len(rows), len(cols)))
     part = np.s_[max(0, rows[0] - edge):rows[-1] + 1 + edge, max(0, cols[0] - edge):cols[-1] + 1 + edge]
-    s = imagine(req, np.dstack([colours, mask])[part], device, torch)
-    sheet(os.path.join(out, "around.jpg"), s, torch)
-
-    progress(0.8, "finding where the photo was taken from")
     f = w / 2 / math.tan(math.radians(fov) / 2)
     K = [[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]]
-    pose = Pose(s, colours, mask, K, torch)
-    R, t, note, seen = pose.find(lambda done: progress(0.8 + 0.18 * done, "finding where the photo was taken from"))
+
+    def judge(light, camera):
+        pose = Pose(light, colours, mask, K, torch)
+        R, t, e = pose.roughly((camera["yaw"], camera["pitch"]))
+        return e, pose, R, t
+
+    s, (pose, R, t), tried = imagine(req, np.dstack([colours, mask])[part], judge, device, torch)
+    free(torch)
+    progress(0.92, "finding where the photo was taken from")
+    sheet(os.path.join(out, "around.jpg"), pose.s, torch)
+    R, t, note, seen = pose.exactly(R, t)
     metres = torch.from_numpy(cv2.resize(np.where(distance > 0, distance, np.nan).astype(np.float32), (w, h), interpolation=cv2.INTER_NEAREST)).to(device)
     scale = real_size(seen, pose.square, metres, torch)
-    note.update(scale=scale, fov_x=round(fov, 2), cut_by=touches, height=None)
+    note.update(tried, scale=scale, fov_x=round(fov, 2), cut_by=touches)
     if scale is None:
         log("the size of the object could not be measured; it is put one metre away")
         scale = 1 / float(t[2])
-    s = move(s, R, t, scale, torch)
+    s, light = (move(x, R, t, scale, torch) for x in (s, pose.s))
     log(f"the object covers the photo's subject by {note['overlap']:.0%} seen from {note['yaw']}° and {note['pitch']}° above; "
         f"its colours match at {note['db']} dB; it is {float(t[2]) * scale:.2f} m away")
     if note["overlap"] < 0.75:
         log("the imagined object does not match the photo's outline well: its place in the scene is approximate")
-    visible = shown(s, K, h, w, torch)
+    visible = shown(s, light, K, h, w, torch)
     s["provenance"] = torch.where(visible, splat_io.INFERRED, splat_io.GENERATIVE)
     k = W / w
     camera = {"width": W, "height": H, "fx": f * k, "fy": f * k, "cx": W / 2, "cy": H / 2}

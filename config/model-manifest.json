@@ -6,11 +6,11 @@
     {
       "id": "moge-3-vitl",
       "display_name": "MoGe-3 Large (Microsoft): measures the picture in metres, its lens and its vertical",
-      "source": "https://huggingface.co/Ruicheng/moge-3-vitl",
-      "revision": "184008f877d7ad1ad4c2cd2182a9bd1f63d0e5be",
-      "license": "MIT (Hugging Face model card: license: mit)",
-      "license_url": "https://huggingface.co/Ruicheng/moge-3-vitl",
-      "commercial_use": true,
+      "source": "https://huggingface.co/microsoft/moge-3-vitl",
+      "revision": "cad1078e31a8f138e2d36af43f456832294eb814",
+      "license": "CC BY-NC-SA 4.0 (non-commercial); the code MIT",
+      "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+      "commercial_use": false,
       "redistributable": true,
       "required_vram_gb": 6,
       "backends": [
@@ -23,7 +23,7 @@
       "files": [
         {
           "path": "model.pt",
-          "url": "https://huggingface.co/Ruicheng/moge-3-vitl/resolve/184008f877d7ad1ad4c2cd2182a9bd1f63d0e5be/model.pt",
+          "url": "https://huggingface.co/microsoft/moge-3-vitl/resolve/cad1078e31a8f138e2d36af43f456832294eb814/model.pt",
           "sha256": "9b41b7b9f65ad80aab7ad686f5e9cc0d1fd33f1964022618dfbcd52fc1fb7925",
           "size_bytes": 1481333394
         }
@@ -33,11 +33,11 @@
     {
       "id": "moge-3-vitg",
       "display_name": "MoGe-3 Giant (Microsoft): the same measurement with a network four times bigger",
-      "source": "https://huggingface.co/Ruicheng/moge-3-vitg",
-      "revision": "6ef26c5a4b4148dab5ccaacdb08b72dc66380475",
-      "license": "MIT (Hugging Face model card: license: mit)",
-      "license_url": "https://huggingface.co/Ruicheng/moge-3-vitg",
-      "commercial_use": true,
+      "source": "https://huggingface.co/microsoft/moge-3-vitg",
+      "revision": "338f3b634fe6f67af2481d74e923542ff994c57d",
+      "license": "CC BY-NC-SA 4.0 (non-commercial); the code MIT",
+      "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+      "commercial_use": false,
       "redistributable": true,
       "required_vram_gb": 8,
       "backends": [
@@ -50,7 +50,7 @@
       "files": [
         {
           "path": "model.pt",
-          "url": "https://huggingface.co/Ruicheng/moge-3-vitg/resolve/6ef26c5a4b4148dab5ccaacdb08b72dc66380475/model.pt",
+          "url": "https://huggingface.co/microsoft/moge-3-vitg/resolve/338f3b634fe6f67af2481d74e923542ff994c57d/model.pt",
           "sha256": "ce7c15417e9105c2ace7b4272e2cc69e36940921211eb7fa05d4d0bb03f0a00c",
           "size_bytes": 5003249242
         }
@@ -241,12 +241,12 @@
       "notes": "Outlines of the filmed person, of every generated view and of the object."
     },
     {
-      "id": "triposplat",
-      "display_name": "TripoSplat (VAST / Tripo): a whole object from one photo",
-      "source": "https://huggingface.co/VAST-AI/TripoSplat",
-      "revision": "56a96e603204ec410c4da60c13ea4fa09a2169a9",
-      "license": "MIT (its DINOv3 image encoder: DINOv3 License, Meta)",
-      "license_url": "https://github.com/VAST-AI-Research/TripoSplat/blob/main/LICENSE",
+      "id": "idol",
+      "display_name": "Idol (SperidLabs): a whole object from one photo",
+      "source": "https://huggingface.co/speridlabs/idol",
+      "revision": "2731c2291fc65a797c5cb627a5e5526fc1490902",
+      "license": "Apache-2.0 (its image encoders: DINOv3 License, Meta; FLUX.2 autoencoder Apache-2.0)",
+      "license_url": "https://huggingface.co/speridlabs/idol",
       "commercial_use": true,
       "redistributable": true,
       "required_vram_gb": 8,
@@ -257,31 +257,37 @@
       "gated": false,
       "files": [
         {
-          "path": "diffusion_models/triposplat_fp16.safetensors",
-          "url": "https://huggingface.co/VAST-AI/TripoSplat/resolve/56a96e603204ec410c4da60c13ea4fa09a2169a9/diffusion_models/triposplat_fp16.safetensors",
-          "sha256": "c870b97ac1d6bc9177608a5ec625e19ef9f3c5019aa68f64b0fb7803abcd6d20",
-          "size_bytes": 741106994
+          "path": "denoiser.safetensors",
+          "url": "https://huggingface.co/speridlabs/idol/resolve/2731c2291fc65a797c5cb627a5e5526fc1490902/denoiser.safetensors",
+          "sha256": "ded2cacf671bf3978ebc62729087abdbd318ef4752e6805b4c9fc8ffa51fe716",
+          "size_bytes": 1482258308
         },
         {
-          "path": "vae/triposplat_vae_decoder_fp16.safetensors",
-          "url": "https://huggingface.co/VAST-AI/TripoSplat/resolve/56a96e603204ec410c4da60c13ea4fa09a2169a9/vae/triposplat_vae_decoder_fp16.safetensors",
-          "sha256": "ed0d0c3d43b599e326845d0ec70f3cf77be9a55e2d97627ac3b34d2830763cc8",
-          "size_bytes": 576148442
+          "path": "decoder.safetensors",
+          "url": "https://huggingface.co/speridlabs/idol/resolve/2731c2291fc65a797c5cb627a5e5526fc1490902/decoder.safetensors",
+          "sha256": "9da4d7676bfcadb1c3fdfbff796e6257dadf82d26ec05be7717c79b2b13a1c4e",
+          "size_bytes": 203171696
         },
         {
-          "path": "vae/flux2-vae.safetensors",
+          "path": "decoder_gs.safetensors",
+          "url": "https://huggingface.co/speridlabs/idol/resolve/2731c2291fc65a797c5cb627a5e5526fc1490902/decoder_gs.safetensors",
+          "sha256": "3087eb8ee5763206a53e4078acf2a1bf382dab5147d407ec13a2cf39c04cc544",
+          "size_bytes": 949083036
+        },
+        {
+          "path": "flux2-vae.safetensors",
           "url": "https://huggingface.co/VAST-AI/TripoSplat/resolve/56a96e603204ec410c4da60c13ea4fa09a2169a9/vae/flux2-vae.safetensors",
           "sha256": "d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5",
           "size_bytes": 336213556
         },
         {
-          "path": "clip_vision/dino_v3_vit_h.safetensors",
+          "path": "dino_v3_vit_h.safetensors",
           "url": "https://huggingface.co/VAST-AI/TripoSplat/resolve/56a96e603204ec410c4da60c13ea4fa09a2169a9/clip_vision/dino_v3_vit_h.safetensors",
           "sha256": "a29ef35101a16966972a0d50732a6f3a608ff7cfffb2afa9bbe9007cb842cc53",
           "size_bytes": 1681247696
         }
       ],
-      "notes": "Imagines up to 262,144 splats of the thing or animal in a photo, all sides included."
+      "notes": "Imagines up to a million splats of the thing or animal in a photo, all sides included. The two networks that look at the photo (DINOv3 and the encoder of FLUX.2) come from the page of TripoSplat, which offers them without a form."
     }
   ]
 }

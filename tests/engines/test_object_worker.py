@@ -55,9 +55,31 @@ def test_the_place_of_the_camera_is_found(yaw, pitch, t):
     s = animal()
     rgb, a, _, R = taken(s, yaw, pitch, t)
     torch.manual_seed(0)
-    R1, t1, note, _ = W.Pose(s, rgb, a, [[F, 0, W_ / 2], [0, F, H / 2], [0, 0, 1]], torch).find()
+    pose = W.Pose(s, rgb, a, [[F, 0, W_ / 2], [0, F, H / 2], [0, 0, 1]], torch)
+    R1, t1, first = pose.roughly()
+    R1, t1, note, _ = pose.exactly(R1, t1)
     assert angle(R, R1) < 1.5 and np.abs(t1.numpy() - np.array(t)).max() < 0.03, (angle(R, R1), t1)
     assert note["overlap"] > 0.95 and note["db"] > 25 and note["yaw"] % 360 == pytest.approx(yaw, abs=1.5) and note["pitch"] == pytest.approx(pitch, abs=1.5)
+    assert first < 0.1
+
+
+def test_a_guess_of_the_place_is_tried_too(monkeypatch):
+    s = animal()
+    rgb, a, _, R = taken(s, 70, 12, (0.1, -0.05, 2.2))
+    pose, tried = W.Pose(s, rgb, a, [[F, 0, W_ / 2], [0, F, H / 2], [0, 0, 1]], torch), []
+
+    def improve(R, t, size, steps, s):
+        tried.append((R, size))
+        return R, t, angle(R, wanted)
+
+    monkeypatch.setattr(pose, "improve", improve)
+    wanted = W.looking([200], [-40], "cpu", torch)[0]               # nobody would look for it down there
+    R1, _, e = pose.roughly((200, -40))
+    assert e == pytest.approx(0, abs=0.05) and torch.allclose(R1, wanted, atol=1e-5) and sum(size == 96 for _, size in tried) == 6
+    tried.clear()
+    wanted = R
+    R1, _, e = pose.roughly((200, -40))                             # and a wrong guess does no harm
+    assert e < 15 and any(angle(r, R) < 15 for r, size in tried if size == 192)
 
 
 def test_a_photo_becomes_an_object(tmp_path, monkeypatch):
@@ -77,9 +99,11 @@ def test_a_photo_becomes_an_object(tmp_path, monkeypatch):
             other[3:20, 3:30] = 255                                 # something else that stands out, far away
             return torch.from_numpy(other).float()[None, None] / 255
 
-    def imagine(req, rgba, device, torch):
+    def imagine(req, rgba, judge, device, torch):
         given["rgba"] = rgba
-        return s
+        e, *known = judge(s, {"yaw": 60.0, "pitch": 10.0})
+        given["e"] = e
+        return {k: torch.cat([v, v]) for k, v in s.items()}, known, {"differences": [0.1], "kept": 1}   # twice as many as were drawn
 
     fov = math.degrees(2 * math.atan(W_ / 2 / F))
     monkeypatch.setattr(front_worker, "scene_depth", lambda req, img, device, torch: (np.where(metres > 0, metres, np.nan), fov, fov, None))
@@ -98,7 +122,7 @@ def test_a_photo_becomes_an_object(tmp_path, monkeypatch):
     # drawn by the photo's camera it falls on the photo, at the true distance
     b = splat_io.load(r["outputs"]["splats"])
     K = torch.tensor([[F, 0, W_ / 2], [0, F, H / 2], [0, 0, 1]])
-    assert r["camera"]["fx"] == pytest.approx(F) and r["count"] == len(b["means"]) == len(s["means"])
+    assert r["camera"]["fx"] == pytest.approx(F) and r["count"] == len(b["means"]) == 2 * len(s["means"]) and r["report"]["kept"] == 1 and given["e"] < 0.1
     t = {k: torch.from_numpy(b[k]) for k in ("means", "quats", "scales", "opacity", "colors")}
     out, cover, depth = gs_render.draw(t["means"], t["quats"], t["scales"], t["opacity"], t["colors"], K, torch.eye(4), H, W_)
     ok = (cover.numpy() > 0.9) & (a > 230)

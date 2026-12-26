@@ -1,8 +1,7 @@
 """Front: a photo or a video of anything, as splats seen from where it was taken (workers/front_worker.py).
 
-MoGe-3 measures every picture in metres, Sapiens2 gives people their own relief, InfiniDepth draws the fine relief and the
-edges on top of that measurement, and InfiniSplat turns the points into splats. A photo is then corrected against its own
-pixels (workers/fit_worker.py). Nothing is invented but a narrow strip behind the silhouettes, so that a small movement of
+MoGe-3 measures every picture in metres, Sapiens2 gives people their own relief, and InfiniSplat draws the fine relief and the
+edges on top of that measurement and turns its points into splats. A photo is then corrected against its own pixels (workers/fit_worker.py). Nothing is invented but a narrow strip behind the silhouettes, so that a small movement of
 the head opens no gaps.
 """
 
@@ -19,7 +18,6 @@ class FrontBackend(Engine):
     inputs = ("photo", "video")
     capabilities = frozenset({SINGLE_VIEW, DYNAMIC})
     upstream = ["infinisplat", "moge", "sapiens2", "gsplat"]
-    commercial_use = False                                  # InfiniSplat: companies must register each project
     description = "Photos and videos of anything: splats with real depth, to look at from the front (InfiniSplat, MoGe-3, Sapiens2)."
 
     def required(self, choices):

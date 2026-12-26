@@ -1,4 +1,4 @@
-# Architecture (2D2VR 2.0)
+# Architecture (2D2VR 3.0)
 
 ```text
    GUI (PySide6)            CLI
@@ -6,44 +6,92 @@
         │                    │
         └────────┬───────────┘
                  ▼
-            Job runner (jobs.py) ── run_report.json for every job
-    ingest → select → reconstruct → validate → export (+ README.txt)
+     four choices (plans.py): coverage · subject · background · quality
+                 ▼
+     job runner (jobs.py) ── run_report.json for every job
+     ingest → select the engine → make → validate → export (+ README.txt)
                  │
-     ┌───────────┴─────────────────────────────┐
-     ▼                                         ▼
- photo_locked (backends/locked.py)       splat_video (backends/video_splat.py)
-  1 MoGe-3 (+ Depth Pro): lens + depth     frames (FFmpeg, JPEG) + sound (Opus/WebM)
-  2 Sapiens2: people's shape               workers/video_splat_worker.py, models loaded once:
-  3 scale from the eyes (YuNet)              calibration: one lens + one scale per clip
-  4 normals → fine relief, clean edges       per frame: MoGe-3 → Sapiens2 → scale →
-  5 SHARP with the depth, every splat         depth stabilised to the previous frame →
-    placed (maximum detail: on parts)           SHARP with depth → fixed grid subset →
-  6 fitted to the photo (refine_worker)        quantize + filters + deflate → frames/N.bin
-  steps per quality mode: PHOTO_PLANS     assemble scene.splv (splv_codec.write_file)
-     │                                         │
-     ▼                                         ▼
- scene.ply / scene.splat                  scene.splv (+ frame 0 as scene.ply / .splat)
-     │                                         │
-     └──────────────┬──────────────────────────┘
-                    ▼
+   ┌─────────────┼──────────────────────────────┐
+   ▼             ▼                              ▼
+ Front          Person (180°, 360°)            Object (360°, photos)          one adapter each: backends/
+ any photo      a photo, or 4-5 s of video     an object or an animal
+ or video
+   │             │                              │
+ front_worker   body_worker    who, body,      object_worker  cut out, imagined
+   │                           lens, cameras      │           whole, placed where
+   │            views_worker   6-48 views,        │           the photo saw it
+   │                           all together       │
+   │            train_worker   splats that        │
+   │             │             learn from them    │
+   │             └──── scene, if kept: front_worker without the subject → join_worker ────┘
+   ▼             ▼                              ▼
+ photos: fit_worker (the splats corrected against the photo's own pixels)
+   ▼
+ scene.ply / scene.splat (photos)          scene.splv (videos; + the first frame as .ply / .splat)
+   │                                         │
+   └──────────────┬──────────────────────────┘
+                  ▼
    App 3D viewer (gui/viewer.py, gl_view.py)       Browser VR player (assets/webxr/player.*)
    OpenGL point sprites; .splv: decoder thread,     served on 127.0.0.1 (vr_server.py, HTTP range);
    sound (QtMultimedia) as the clock                WebGL2 splat rasteriser, decode worker pool,
                                                     sort worker, <audio> as the clock, WebXR
 ```
 
+Why these methods and not others: `docs/research/v3-angles-and-splats.md`.
+
 ## Design rules
 
-- The GUI never imports research code. Each upstream project is used by a worker script that runs inside an
-  isolated runtime (`photo-cu128`: MoGe, SHARP, Depth Pro, Sapiens2; `render-cu124`: gsplat with its prebuilt CUDA
-  kernels - the fit to the photo and the views sheet) and talks
-  JSON lines on stdout (`workers/_protocol.py`). The app kills the worker's process tree on cancel.
-- Every splat carries its provenance: INFERRED (seen in the photo/frame, depth predicted). Nothing is
-  AI-generated (the AI fill of what a photo hides was removed in 2.0.0-rc9).
-- Fail honestly: a backend that cannot run says why (selection → `rejected` in the report); a GPU out of
-  memory in a splat video resumes from the last finished frame with lighter settings, and the report says so.
-- Memory is bounded everywhere: the video worker writes each frame to disk as soon as it is made; the file is
-  assembled by streaming; both players decode a few seconds ahead at most.
+- **The app never imports research code.** Each step is a script of `workers/` that runs in its own process inside an isolated
+  runtime, and talks JSON lines on stdout (`workers/_protocol.py`):
+  - `photo-cu128` (PyTorch 2.8, CUDA 12.8): every network;
+  - `render-cu124` (PyTorch 2.4, CUDA 12.4): gsplat with its ready-built kernels: learning, the fit, the views sheet.
+- **One network at a time holds memory**: when a process ends, everything it took is free. Cancelling kills the whole tree.
+- **Out of memory is expected.** `Run.worker(stage, request, lighter=[…])` tries a step again with less, and the report says so.
+  Splat videos go on from the last finished frame. The fit to the photo never makes a job fail.
+- **Every splat says where it comes from**: *inferred* (the picture shows it, its depth is predicted), *generative* (an AI imagined it),
+  *unknown* (it continues what is next to it: the strip behind silhouettes, the scene behind a subject). `coverage` in the report counts
+  them. Nothing is called *observed*: that would need several real cameras.
+- **Fail honestly.** An engine that cannot run says why. When too few of the drawn views show the person as they are, the job stops with
+  that message instead of making a bad splat. A photo without people goes to the engine for objects when the subject is automatic.
+- **Memory is bounded**: frames are written to disk as they are made, files are assembled by streaming, and both players decode a few
+  seconds ahead at most.
+
+## The engines
+
+### Front (`front_worker.py`, `front_geometry.py`, `infinisplat_net.py`)
+
+1. MoGe-3 (`metric_depth.py`): metres and lens. Photos: the picture, its mirror image and a coarser pass, median in log depth; the EXIF
+   lens is checked against what the network sees.
+2. Sapiens2 (`human_geometry.py`): the relief of the people, joined inside their outline, and a second opinion on the size.
+3. InfiniSplat's depth network, prompted with that depth, asked at every point of the grid; its answer is tied to the prompt.
+4. InfiniSplat's Gaussian head: size, turn, colour, opacity of each point. Points between a silhouette and what is behind are dropped;
+   a strip behind the silhouettes continues the background.
+5. Photos: `fit_worker.py`.
+
+A video is cut into shots (`media.find_cuts`). Each one keeps one lens, one scale and one nearest point, and its splats sit at fixed points
+of the picture. The depth is steadied with optical flow (a global and a local correction, and a hold where nothing changes).
+
+### Person (`body_worker.py` → `views_worker.py` → `train_worker.py`)
+
+1. **Body** (`body_world.py`, `human_body.py`, `matte.py`): Sapiens2 finds the person, BiRefNet cuts them out, SAM 3D Body measures
+   skeleton and skin in every frame. Movement steadied; the vertical from floor and walls; cameras placed around.
+2. **Views** (`views_net.py`): 4DAnyone in groups of six, 121 frames (33 for a photo's Preview); with more than one group, a first round of
+   six reference views. What fits of its blocks stays on the card, the rest waits in RAM. Every view is cut out and compared with the
+   skeleton that it had to follow; those that do not match are not used.
+3. **Learn** (`train_person.py`, `hull.py`, `body_motion.py`, `gs_render.py`): a solid carved from the outlines, with the relief that
+   Sapiens2 sees aligned to it, gives the first splats. They learn with gsplat from the views, and in half of the steps from the original
+   at full resolution. Per-view colour and position corrections absorb small disagreements. Videos: one set of splats, carried by about
+   1,200 handles on the skin.
+
+### Object (`object_worker.py`, `idol.py`)
+
+BiRefNet cuts it out, Idol imagines it (three times in Maximum), and `Pose` finds from where the photo saw it by drawing it from all
+around and refining the best places; the closest try stays. MoGe-3 gives its distance and size.
+
+### The scene around a subject (`without.py`, `join_worker.py`)
+
+The front engine runs with the subject taken out: what they hid is filled softly from what is around (in a video, also with what other
+frames show). `join_worker.py` puts the subject in, at the measured size and place.
 
 ## The splat video format (.splv)
 
@@ -52,33 +100,17 @@ decodes the same layout):
 
 - `b"SPLV"`, version, a JSON header (fps, frames, splats per frame, quantization ranges, the filming camera,
   the frame index with keyframe flags, the audio track), then the data.
-- Every frame has the same K splats in the same order: a fixed subset of SHARP's pixel-aligned grid. So an
-  order sorted for one frame is valid for the next, and still parts of the scene are identical across frames.
+- Every frame has the same K splats in the same order: in Front a fixed grid of points of the picture, for a person
+  the same splats carried by the body. So an order sorted for one frame is valid for the next, and still parts of the
+  scene are identical across frames.
 - 17 bytes per splat before compression:
   - position as image-plane u, v and log depth (16 bits each);
   - log size relative to the depth (3 × 8 bits);
   - rotation quaternion (4 × 8 bits);
   - colour and opacity (4 × 8 bits).
 - Per field and frame the encoder picks a filter (difference to the previous frame and/or to the previous
-  splat), splits 16-bit values into byte planes, and deflates. Keyframes every second allow seeking.
+  splat), splits 16-bit values into byte planes, and deflates. Keyframes, about one a second and at every cut, allow seeking.
 - The sound is stored whole (Opus in WebM, else AAC) after the frames.
-
-## Precision of a photo's 3D (2.0.0-rc7)
-
-`workers/precision.py` (numpy + torch), used by `moge_worker.py` and `sharp_depth_worker.py`:
-
-| Step | Function | What it fixes |
-|---|---|---|
-| lens check | `lens_choice` | EXIF vs MoGe-3's and Depth Pro's own field of view; theirs when both disagree with it |
-| several passes | `combine_passes` | MoGe-3 on the photo, its mirror image and a coarser level, median in log depth |
-| second depth | `depth_ensemble` | Apple Depth Pro joined: overall shape from both, edges from Depth Pro |
-| normals → relief | `align_normals`, `integrate_normals` | MoGe-3's and Sapiens2's normals turned into the photo's axes (orthogonal Procrustes) and joined as slopes of log depth (screened Poisson, CG), capped |
-| clean edges | `resolve_edges` | pixels next to a depth step go to the near or far side by colour |
-| placement | `sharp_depth_worker.snap_to_depth` | every seen splat at that depth; at edges cell-centre sampling and the back layer on the far side |
-| fit | `workers/refine.py`, `refine_worker.py` | colours, opacities, sizes fitted to the photo from its camera (gsplat, `render-cu124`), positions fixed |
-
-Maximum detail (`workers/detail_geometry.py`) does the same at up to 3072 px (4608 px, 3 x 3 parts, for
-photos of 24 MP and up), with each part's normals turned into the photo's axes first.
 
 ## The ideal view (VR player)
 
@@ -92,23 +124,31 @@ photos of 24 MP and up), with each part's normals turned into the photo's axes f
 
 ## Real-world scale
 
-- MoGe-3 gives metric depth.
-- The eyes of the people found by YuNet are brought to the eye distance chosen by the user (63 mm by
-  default); without faces, Sapiens2's distance of the people sets it.
-- In a splat video the scale is measured once on frames spread over the clip.
+- MoGe-3 gives metres. With people in the picture, their size (Sapiens2, SAM 3D Body) corrects it.
+- In a splat video the scale is measured once for each shot.
 - In VR, A/X and B/Y scale the whole scene about the camera's place, to correct what is still off.
 
 ## Files
 
 | Module | Role |
 |---|---|
+| `plans.py` | the four choices, what each means for the engines, times, and the texts of the window |
 | `jobs.py` | the job pipeline and its report |
-| `selector.py` | photo → `photo_locked`, video → `splat_video`, with the reasons when they cannot run |
-| `backends/locked.py`, `fusion.py` | Real 3D for photos (quality modes: `PHOTO_PLANS`) |
-| `workers/precision.py`, `workers/refine.py`, `workers/detail_geometry.py` | precision and detail of photos |
-| `backends/video_splat.py`, `workers/video_splat_worker.py` | splat videos |
+| `selector.py` | which engine for a file and its options, and why not when none can run |
+| `backends/engine.py` | what the engines share: a run of workers, retries with less, saving |
+| `backends/front.py`, `person.py`, `object.py` | the three engines |
+| `backends/sheet.py`, `workers/render_worker.py` | `views_sheet.png` |
+| `workers/` | the steps above; `tensor_file.py` reads weights without mapping them, `pictures.py` and `splat_io.py` read and write |
 | `splv.py`, `workers/splv_codec.py` | the splat video format |
 | `vr_server.py`, `assets/webxr/player.*` | the browser VR player |
 | `gui/viewer.py`, `gui/gl_view.py` | the app's 3D viewer |
 | `models.py`, `runtimes.py`, `components.py` | downloads, verification, the Components page |
-| `media.py` | FFmpeg: probing, frames, sound, EXIF lens |
+| `media.py` | FFmpeg: probing, frames, cuts, sound, EXIF lens |
+
+## Tests
+
+| Folder | What it checks | Runs |
+|---|---|---|
+| `tests/unit`, `tests/integration` | the app, with stand-in workers; the player in headless Chromium | Linux and Windows CI |
+| `tests/engines` | the workers on the CPU: networks with small random weights, names and shapes against the published files, geometry on synthetic scenes | Linux CI with the exact versions of the app; Windows inside the installed runtimes (`integration`) |
+| `tests/upstream` | rewritten networks against the original code, number by number | by hand, with clones of the originals |

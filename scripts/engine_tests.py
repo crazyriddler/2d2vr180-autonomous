@@ -75,12 +75,13 @@ def main() -> int:
         photo, render, paths = rm.python(PHOTO), rm.python(RENDER), []
     subprocess.run([uv, "pip", "install", "-q", "--python", str(photo), *TOOLS], check=True)
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
-    env |= {"PYTHONPATH": os.pathsep.join(paths), "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "PYTHONIOENCODING": "utf-8"}
+    env |= {"PYTHONPATH": os.pathsep.join(paths), "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "PYTHONIOENCODING": "utf-8",
+            "TWOD2VR_ALL_ENGINE_TESTS": "1"}
     if render.exists():
         env["TWOD2VR_RENDER_PYTHON"] = str(render)
     # one thread each: more only get in each other's way
     return subprocess.run([str(photo), "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", a.processes, "--dist", "worksteal",
-                           "--durations=10", "tests/engines", *rest], cwd=REPO, env=env).returncode
+                           "--durations=10", "-rs", "tests/engines", *rest], cwd=REPO, env=env).returncode
 
 
 if __name__ == "__main__":

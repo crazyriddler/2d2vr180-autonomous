@@ -1,8 +1,8 @@
 """The main object or animal of a photo, whole, from all sides (workers/object_worker.py).
 
-BiRefNet cuts it out and TripoSplat imagines all of it as splats. TripoSplat does not say from where it was seen, so the
-photo's own viewpoint is found by drawing the object until it matches; MoGe-3 says how big it is. Then its colours are
-corrected against the photo and, if wanted, the scene is rebuilt behind it.
+BiRefNet cuts it out and Idol imagines all of it as splats. The place from where the photo saw it is found by drawing the object
+until it matches; MoGe-3 says how big it is. Then its colours are corrected against the photo and, if wanted, the scene is
+rebuilt behind it.
 """
 
 from __future__ import annotations
@@ -17,12 +17,11 @@ class ObjectBackend(Engine):
     display_name = "360° of an object or animal"
     inputs = ("photo",)
     capabilities = frozenset({SINGLE_VIEW, OBJECT_CENTRIC, ANIMAL, NOVEL_VIEW_COMPLETION})
-    upstream = ["triposplat", "dinov3", "birefnet", "moge", "gsplat"]
-    commercial_use = True
-    description = "Photos of an object or an animal: all of it in splats, placed where the photo saw it (TripoSplat, BiRefNet, MoGe-3)."
+    upstream = ["idol", "triposplat", "dinov3", "birefnet", "moge", "gsplat"]
+    description = "Photos of an object or an animal: all of it in splats, placed where the photo saw it (Idol, BiRefNet, MoGe-3)."
 
     def required(self, choices):
-        return ["triposplat", "birefnet"] + (["infinisplat"] if choices["background"] == "scene" else [])
+        return ["idol", "birefnet"] + (["infinisplat"] if choices["background"] == "scene" else [])
 
     def optional(self, choices):
         return [RENDERER]
@@ -30,22 +29,14 @@ class ObjectBackend(Engine):
     def min_vram_gb(self, options):
         return 8
 
-    def availability(self, ctx, hw, options=None):
-        av = super().availability(ctx, hw, options)
-        if ctx.license_profile == "commercial" and plans.clean(options or {})["background"] == "scene":
-            av.ok = False
-            av.reasons.append("licence: the scene around is made with a model for personal and research use only")
-        return av
-
     def make(self, run: Run) -> BackendResult:
         p, photo = plans.OBJECT[run.quality], str(run.inp.frames[0])
         r = run.worker("object", {
             "image": photo, "fov_x": run.options.get("hfov_deg"), "moge_path": run.moge(), "birefnet_path": run.file("birefnet"),
-            "flow_path": run.file("triposplat", "diffusion_models/triposplat_fp16.safetensors"),
-            "decoder_path": run.file("triposplat", "vae/triposplat_vae_decoder_fp16.safetensors"),
-            "dino_path": run.file("triposplat", "clip_vision/dino_v3_vit_h.safetensors"), "vae_path": run.file("triposplat", "vae/flux2-vae.safetensors"),
-            "splats": p["splats"], "steps": p["steps"], "guidance": 3.0, "seed": 42, "moge_max_side": 1536},
-            [("fewer splats", {"splats": 131_072}), ("a quarter of the splats", {"splats": 65_536})])
+            "denoiser_path": run.file("idol", "denoiser.safetensors"), "octree_path": run.file("idol", "decoder.safetensors"),
+            "splats_path": run.file("idol", "decoder_gs.safetensors"), "dino_path": run.file("idol", "dino_v3_vit_h.safetensors"),
+            "vae_path": run.file("idol", "flux2-vae.safetensors"), "splats": p["splats"], "steps": p["steps"], "tries": p["tries"],
+            "guidance": 3.0, "seed": 42, "moge_max_side": 1536}, [("fewer splats", {"splats": 262_144}), ("few splats", {"splats": 65_536})])
         made, rep = r["outputs"], r["report"]
         run.keep("around", made.get("around"))
         if rep.get("cut_by"):

@@ -48,8 +48,8 @@ COMPONENTS: list[Component] = [
     Component("model-views", "4DAnyone — the person seen from all around at the same time", "model", "4danyone", (PEOPLE,),
               "Draws what cameras around the person would have seen, all together and from known places, so that they agree with each "
               "other (Ant Research).", ("engine-photo", "engine-render", "model-moge3", "model-sapiens-seg", "model-birefnet", "model-body")),
-    Component("model-object", "TripoSplat — a whole object or animal from one photo", "model", "triposplat", (OBJECTS,),
-              "Imagines all the sides of the main thing in a photo (VAST).", ("engine-photo", "model-moge3", "model-birefnet")),
+    Component("model-object", "Idol — a whole object or animal from one photo", "model", "idol", (OBJECTS,),
+              "Imagines all the sides of the main thing in a photo (SperidLabs).", ("engine-photo", "model-moge3", "model-birefnet")),
 ]
 
 

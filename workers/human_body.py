@@ -46,7 +46,7 @@ def _stand_ins():
     """Small modules in place of the training framework and of a helper for lists of files, if they are missing."""
     import torch
 
-    if importlib.util.find_spec("braceexpand") is None and "braceexpand" not in sys.modules:
+    if "braceexpand" not in sys.modules and importlib.util.find_spec("braceexpand") is None:
         sys.modules["braceexpand"] = types.ModuleType("braceexpand")
         sys.modules["braceexpand"].braceexpand = lambda s: [s]
     if "pytorch_lightning" in sys.modules or importlib.util.find_spec("pytorch_lightning") is not None:

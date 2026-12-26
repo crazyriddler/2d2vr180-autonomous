@@ -65,10 +65,10 @@ SHORT = 33                      # a photo's preview stands still for this many
 ROUND = {LONGEST: 240, SHORT: 75}           # seconds of a round of six views
 
 # -------------------------------------------------------------------------------------------- Objects
-OBJECT = {
-    "preview": {"splats": 65_536, "steps": 12, "fit": None},
-    "standard": {"splats": 262_144, "steps": 20, "fit": {"steps": 300, "side": 2048}},
-    "maximum": {"splats": 262_144, "steps": 30, "fit": {"steps": 600, "side": 2560}},
+OBJECT = {                      # tries: how often it is imagined; the one that looks most like the photo stays
+    "preview": {"splats": 131_072, "steps": 20, "tries": 1, "fit": None},
+    "standard": {"splats": 524_288, "steps": 50, "tries": 1, "fit": {"steps": 300, "side": 2048}},
+    "maximum": {"splats": 1_048_576, "steps": 50, "tries": 3, "fit": {"steps": 600, "side": 2560}},
 }
 FASTEST = 30.1                  # frames per second: what the players show steadily and the view network knows
 BYTES_PER_SPLAT = 10            # of a splat in a video after compression, for the disk check
@@ -138,10 +138,10 @@ def stages(engine: str, kind: str, choices: dict, frames: int = 1) -> list[tuple
         return [("front", 45 + frames * FRONT_VIDEO[q]["per_frame"]), ("save", 5 + 0.03 * frames)]
     if engine == "object":
         p = OBJECT[q]
-        out = [("object", 60 + 1.2 * p["steps"])]
+        out = [("object", 60 + p["tries"] * (12 + 0.9 * p["steps"]))]
         if behind:
             out += [("scene", {"preview": 25, "standard": 50, "maximum": 80}[q]), ("join", 5)]
-        return out + ([("fit", 15 + 0.03 * p["fit"]["steps"])] if p["fit"] else []) + [("save", 8)]
+        return out + ([("fit", 15 + p["fit"]["steps"] * (0.04 if q == "standard" else 0.06))] if p["fit"] else []) + [("save", 8)]
     views, learn = view_count(VIEWS[c["coverage"], q]), LEARN[kind][q]
     clip = SHORT if photo and q == "preview" else LONGEST
     out = [("body", 50 if photo else 60 + 1.2 * frames),
@@ -251,7 +251,9 @@ def about(kind: str, choices: dict, engine: str | None = None, frames: int | Non
             if not frames:
                 return text + " Times are estimates for an RTX 4080."
     elif engine == "object":
-        text = f"{OBJECT[q]['splats']:,} splats of the whole object, placed where the photo saw it."
+        p = OBJECT[q]
+        text = f"{p['splats']:,} splats of the whole object, placed where the photo saw it."
+        text += f" It is imagined {p['tries']} times, and the one that looks most like the photo stays." if p["tries"] > 1 else ""
     else:
         v = VIEWS[c["coverage"], q]
         text = f"{view_count(v)} views around the person, then about {LEARN[kind][q]['splats']:,} splats learned from them and the {'photo' if kind == 'photo' else 'video'}."

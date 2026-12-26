@@ -81,11 +81,11 @@ def test_the_banner_offers_what_the_choice_needs(window, monkeypatch):
     assert asked == [["engine-photo", "model-moge3", "model-infinisplat"]] and w.stack.currentIndex() == list(w.PAGES).index("Components")
     _choose(w, coverage="half", subject="person")
     text = w.create.banner.text()
-    assert "180°</b> needs" in text and "4DAnyone" in text and "SAM 3D Body" in text and "TripoSplat" not in text and "InfiniSplat" not in text
+    assert "180°</b> needs" in text and "4DAnyone" in text and "SAM 3D Body" in text and "Idol" not in text and "InfiniSplat" not in text
     _choose(w, background="scene")
     assert "InfiniSplat" in w.create.banner.text()
     _choose(w, subject="object")
-    assert "TripoSplat" in w.create.banner.text() and "4DAnyone" not in w.create.banner.text()
+    assert "Idol" in w.create.banner.text() and "4DAnyone" not in w.create.banner.text()
 
 
 def test_the_choices_explain_themselves_and_are_kept(window, app_home):

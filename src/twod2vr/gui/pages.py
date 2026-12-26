@@ -938,11 +938,6 @@ class SettingsPage(QWidget):
         v = QVBoxLayout(self)
         v.addWidget(h1("Settings"))
         form = QFormLayout()
-        self.profile = QComboBox()
-        self.profile.addItem("Personal and research use (everything)", "personal_research")
-        self.profile.addItem("Commercial use (only 360° of objects)", "commercial")
-        self.profile.setCurrentIndex(0 if s.license_profile == "personal_research" else 1)
-        form.addRow("Licence profile", self.profile)
         orow = QHBoxLayout()
         self.outdir = QLineEdit(s.output_dir)
         self.outdir.setPlaceholderText("(keep results in the app's jobs folder only)")
@@ -956,8 +951,9 @@ class SettingsPage(QWidget):
 
         v.addWidget(note(f"Data folder: <code>{app_paths().root}</code>. To use another drive, set the "
                          "environment variable <code>TWOD2VR_HOME</code> before starting the app."))
+        v.addWidget(note("What the app makes is for personal and research use: MoGe-3, which measures every photo and video, does not allow "
+                         "commercial use. The Components page shows the licence of each model."))
         v.addStretch(1)
-        self.profile.currentIndexChanged.connect(self.save)
         self.outdir.editingFinished.connect(self.save)
 
     def _browse(self):
@@ -968,11 +964,9 @@ class SettingsPage(QWidget):
 
     def save(self, *a):
         s = self.win.settings
-        s.license_profile = self.profile.currentData()
         s.output_dir = self.outdir.text().strip()
         s.sanitize()
         s.save()
-        self.win.ctx.license_profile = s.license_profile
         self.changed.emit()
 
 
@@ -1016,12 +1010,11 @@ class DiagnosticsPage(QWidget):
         if self.win.hw:
             html.append("<h4>Hardware</h4><pre>" + format_report(self.win.hw) + "</pre>")
         html.append("<h4>Engines, for the options chosen on the Create page</h4><table border=1 cellspacing=0 cellpadding=4>"
-                    "<tr><th>Engine</th><th>Commercial use</th><th>Ready</th><th>Why not</th><th>Better with</th></tr>")
+                    "<tr><th>Engine</th><th>Ready</th><th>Why not</th><th>Better with</th></tr>")
         choices = plans.clean(vars(self.win.settings))
         for b in all_backends():
             av = b.availability(self.win.ctx, self.win.hw, choices)
-            html.append(f"<tr><td>{b.display_name}</td><td>{'yes' if b.commercial_use else 'no'}"
-                        f"</td><td>{'yes' if av.ok else 'no'}</td><td>{'<br>'.join(av.reasons)}</td><td>{'<br>'.join(av.better_with)}</td></tr>")
+            html.append(f"<tr><td>{b.display_name}</td><td>{'yes' if av.ok else 'no'}</td><td>{'<br>'.join(av.reasons)}</td><td>{'<br>'.join(av.better_with)}</td></tr>")
         html.append("</table>")
         if self.last_report:
             html.append("<h4>Last job report</h4><pre>" +

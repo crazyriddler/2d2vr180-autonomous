@@ -1,5 +1,6 @@
 import hashlib
 import http.server
+import re
 import threading
 
 import pytest
@@ -141,9 +142,10 @@ def test_shipped_manifest_is_consistent():
     for m in ms:
         assert m.license and m.license_url.startswith("https://")
         # licences that were read and allow copies to be passed on (the app itself never does: it downloads from the source)
-        assert m.redistributable is False or m.license.startswith(("Apache-2.0", "MIT", "SAM License", "Project Registration", "Several: 4DAnyone"))
+        assert m.redistributable is False or m.license.startswith(("Apache-2.0", "MIT", "CC BY-NC-SA 4.0", "SAM License", "Project Registration", "Several: 4DAnyone"))
         if "huggingface.co" in m.source and m.files:
             assert len(m.revision) == 40, f"{m.id} must pin a revision"
-            assert all(f.size_bytes and f.sha256 for f in m.files) and all(m.revision in f.url for f in m.files)
+            assert all(f.size_bytes and f.sha256 and re.search(r"/resolve/[0-9a-f]{40}/", f.url) for f in m.files)
+            assert all(m.revision in f.url for f in m.files if f.url.startswith(m.source + "/")) and m.files[0].url.startswith(m.source + "/")
         for f in m.files:
             assert f.url.startswith("https://")

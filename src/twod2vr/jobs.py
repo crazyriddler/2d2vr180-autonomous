@@ -39,7 +39,6 @@ class JobOptions:
     subject: str = plans.DEFAULTS["subject"]         # auto | person | object: whose sides, for half and full
     background: str = plans.DEFAULTS["background"]   # none | scene: only the subject, or standing in its scene
     quality: str = plans.DEFAULTS["quality"]         # preview | standard | maximum
-    license_profile: str = "personal_research"
     output_dir: str | None = None        # copy the results here too
     video_fps: float = 0.0               # Front only: frames per second (0 = the video's own, up to 30)
     video_seconds: float = 0.0           # how much of the video (0 = as much as the engine can take)
@@ -151,7 +150,6 @@ class JobRunner:
     def run(self, job: Job, on_event: EventFn | None = None) -> dict:
         job.dir.mkdir(parents=True, exist_ok=True)
         opts = job.options
-        self.ctx.license_profile = opts.license_profile
         timings: dict[str, float] = {}
         warnings: list[str] = []
         logs: list[str] = []
@@ -287,7 +285,6 @@ class JobRunner:
                 log(f"EXIF field of view: {bopts['hfov_deg']:.1f}°")
             result, backend = self._make([sel.backend, *sel.others], sel, inp, bopts, report, emit, log, lambda: job.cancelled)
             report["backend"] = {"id": backend.id, "name": backend.display_name, "maturity": backend.maturity,
-                                 "commercial_use": backend.commercial_use,
                                  "upstream": upstream_commits(backend.upstream),
                                  "runtime": backend.runtime_id,
                                  "worker_env": result.worker_env}

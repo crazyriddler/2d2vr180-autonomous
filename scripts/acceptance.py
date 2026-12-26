@@ -66,7 +66,7 @@ def main() -> int:
     img[..., 0] = np.arange(160)[None, :]
     photo = tmp / "photo.png"
     Image.fromarray(img).save(photo)
-    rc, out = run("run", str(photo), "--license-profile", "commercial")
+    rc, out = run("run", str(photo))
     rep = report_of(out)
     check("no usable backend -> explained failure", rc == 1 and rep and rep["error"]["code"] == "no_backend"
           and rep["selection"]["rejected"], out)

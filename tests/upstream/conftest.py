@@ -6,7 +6,7 @@ commits they were run against.
     InfiniSplat/                zju3dv/InfiniSplat
     facebookresearch_dinov3/    facebookresearch/dinov3
     ant-research_4DAnyone/      ant-research/4DAnyone
-    TripoSplat/                 VAST-AI-Research/TripoSplat
+    idol-sdk/                   speridlabs/idol-sdk (its test also needs tensordict, plyfile, transformers and diffusers)
 """
 
 import os

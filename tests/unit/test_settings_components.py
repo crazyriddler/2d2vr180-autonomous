@@ -52,7 +52,7 @@ def test_installing_a_component_is_enough_to_use_what_it_is_for(ctx, rtx4080):
                             ("object", {"coverage": "full"}), ("object", {"coverage": "full", "background": "scene"})):
         models, runtimes = Nothing(ctx.models.entries), FakeRuntimes()
         runtimes.missing = {"photo-cu128", "render-cu124"}
-        some = BackendContext(models, runtimes, "personal_research")
+        some = BackendContext(models, runtimes)
         av = get_backend(engine).availability(some, rtx4080, choices)
         assert not av.ok and av.missing_models and av.missing_runtimes
         for c in install_order([c.id for c in for_targets(av.missing_models + av.missing_runtimes)]):

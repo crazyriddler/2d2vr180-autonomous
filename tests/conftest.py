@@ -31,7 +31,7 @@ def no_gpu(rtx4080):
 FAKES = REPO / "tests" / "fakes"
 MODELS = {"front": ("infinisplat", "moge-3-vitl"),
           "person": ("4danyone", "sam-3d-body", "birefnet", "sapiens2-seg-0.4b", "moge-3-vitl"),
-          "object": ("triposplat", "birefnet", "moge-3-vitl")}
+          "object": ("idol", "birefnet", "moge-3-vitl")}
 
 
 @pytest.fixture
@@ -53,7 +53,7 @@ def ctx(app_home, tmp_path, monkeypatch):
     mm = ModelManager()
     for mid in {m for ids in MODELS.values() for m in ids}:
         install_fake_model(mm, mid)
-    return BackendContext(mm, FakeRuntimes(), "personal_research")
+    return BackendContext(mm, FakeRuntimes())
 
 
 @pytest.fixture

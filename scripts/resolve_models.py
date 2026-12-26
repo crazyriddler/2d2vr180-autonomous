@@ -51,8 +51,6 @@ TENSORS = [
     "speridlabs/idol/denoiser.safetensors",
     "speridlabs/idol/decoder.safetensors",
     "speridlabs/idol/decoder_gs.safetensors",
-    "VAST-AI/TripoSplat/diffusion_models/triposplat_fp16.safetensors",
-    "VAST-AI/TripoSplat/vae/triposplat_vae_decoder_fp16.safetensors",
     "VAST-AI/TripoSplat/vae/flux2-vae.safetensors",
     "VAST-AI/TripoSplat/clip_vision/dino_v3_vit_h.safetensors",
 ]

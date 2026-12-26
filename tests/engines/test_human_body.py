@@ -6,10 +6,11 @@ import numpy as np
 import pytest
 import torch
 
+import human_body
+
+human_body._stand_ins()                 # the app installs the released package without the training framework that it imports
 pytest.importorskip("sam_3d_body.metadata")
 pytest.importorskip("fdanyone")
-
-import human_body  # noqa: E402
 
 
 class Rig(torch.nn.Module):

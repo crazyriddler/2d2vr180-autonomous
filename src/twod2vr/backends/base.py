@@ -106,7 +106,6 @@ class BackendResult:
 class BackendContext:
     models: Any                  # ModelManager
     runtimes: Any                # RuntimeManager
-    license_profile: str = "commercial"   # "commercial" | "personal_research"
 
 
 class Backend:
@@ -117,7 +116,6 @@ class Backend:
     runtime_id: str | None = None
     maturity: str = "experimental"            # production | experimental | research | unsupported
     upstream: list[str] = []                  # names in config/upstream-lock.json
-    commercial_use: bool = False
     description: str = ""
 
     # ---------------------------------------------------------------- contract
@@ -129,8 +127,6 @@ class Backend:
         reasons: list[str] = []
         if self.maturity == "unsupported":
             return Availability(False, [self.description or "not supported in this build"])
-        if not self.commercial_use and ctx.license_profile == "commercial":
-            reasons.append("licence: personal and research use only (the licence profile in Settings is 'commercial')")
         missing_runtimes = []
         if self.runtime_id and not ctx.runtimes.is_installed(self.runtime_id):
             missing_runtimes.append(self.runtime_id)
@@ -183,7 +179,7 @@ class Backend:
     def describe(self) -> dict:
         return {"id": self.id, "name": self.display_name, "inputs": list(self.inputs),
                 "capabilities": sorted(self.capabilities), "runtime": self.runtime_id,
-                "maturity": self.maturity, "commercial_use": self.commercial_use,
+                "maturity": self.maturity,
                 "upstream": self.upstream, "description": self.description}
 
 

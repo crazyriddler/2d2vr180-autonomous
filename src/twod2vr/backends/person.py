@@ -26,7 +26,6 @@ class PersonBackend(Engine):
     inputs = ("photo", "video")
     capabilities = frozenset({SINGLE_VIEW, DYNAMIC, HUMAN, NOVEL_VIEW_COMPLETION})
     upstream = ["4danyone", "sam-3d-body", "dinov3", "mhr", "birefnet", "moge", "sapiens2", "gsplat"]
-    commercial_use = False                                  # the fast version of 4DAnyone uses a CC BY-NC-SA adapter
     description = ("Photos and videos of a person: consistent views around them and splats learned from those and the original "
                    "(4DAnyone, SAM 3D Body, Sapiens2, BiRefNet, gsplat).")
 

@@ -13,7 +13,6 @@ from .paths import app_paths
 
 @dataclass
 class Settings:
-    license_profile: str = "personal_research"   # personal_research | commercial
     coverage: str = plans.DEFAULTS["coverage"]   # what to make: see plans.py
     subject: str = plans.DEFAULTS["subject"]
     background: str = plans.DEFAULTS["background"]
@@ -40,8 +39,6 @@ class Settings:
         return s
 
     def sanitize(self) -> None:
-        if self.license_profile not in ("personal_research", "commercial"):
-            self.license_profile = "personal_research"
         for k, v in plans.clean(asdict(self)).items():
             setattr(self, k, v)
         for k, most in (("video_seconds", 3600.0), ("video_fps", 60.0), ("video_start_s", 86400.0)):
@@ -61,7 +58,7 @@ class Settings:
         from .jobs import JobOptions
 
         o = JobOptions(coverage=self.coverage, subject=self.subject, background=self.background, quality=self.quality,
-                       license_profile=self.license_profile, output_dir=self.output_dir or None,
+                       output_dir=self.output_dir or None,
                        video_seconds=self.video_seconds, video_fps=self.video_fps, video_start_s=self.video_start_s)
         for k, v in overrides.items():
             setattr(o, k, v)

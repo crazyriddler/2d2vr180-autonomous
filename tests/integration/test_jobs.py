@@ -194,16 +194,19 @@ def test_a_photo_without_people_goes_to_the_engine_for_objects(ctx, rtx4080, tmp
     assert rep["backend"]["id"] == "object" == rep["selection"]["backend"] and stages(rep) == ["object", "fit"]
     assert "engine for objects and animals instead" in log_of(job)
     r, f = request(job, "object"), request(job, "fit")
-    assert r["splats"] == 262_144 and r["flow_path"].endswith("triposplat_fp16.safetensors") and "decoder" in r["decoder_path"]
-    assert "dino_v3" in r["dino_path"] and r["vae_path"].endswith("flux2-vae.safetensors") and f["mask"].endswith("mask.png")
+    assert (r["splats"], r["steps"], r["tries"]) == (524_288, 50, 1) and f["mask"].endswith("mask.png")
+    ends = {k: Path(r[k]).name for k in r if k.endswith("_path")}
+    assert ends == {"moge_path": ends["moge_path"], "birefnet_path": "model.safetensors", "denoiser_path": "denoiser.safetensors",
+                    "octree_path": "decoder.safetensors", "splats_path": "decoder_gs.safetensors", "dino_path": "dino_v3_vit_h.safetensors",
+                    "vae_path": "flux2-vae.safetensors"}
     assert rep["coverage"]["by_splat"]["generative"] == pytest.approx(0.5, abs=0.01)
     # asked for a person: it says so instead
     job, rep, _ = run_job(ctx, rtx4080, p, coverage="full", subject="person")
     assert rep["status"] == "failed" and rep["error"]["code"] == "no_person"
     # the engine for objects is not installed: the message says what is missing
-    ctx.models.delete("triposplat")
+    ctx.models.delete("idol")
     job, rep, _ = run_job(ctx, rtx4080, p, coverage="full")
-    assert rep["status"] == "failed" and "triposplat" in rep["error"]["message"]
+    assert rep["status"] == "failed" and "idol" in rep["error"]["message"]
 
 
 def test_an_object_in_its_scene(ctx, rtx4080, photo):
@@ -212,7 +215,7 @@ def test_an_object_in_its_scene(ctx, rtx4080, photo):
     assert stages(rep) == ["object", "scene", "join", "fit"]
     r = request(job, "front")
     assert r["without"]["mask"].endswith("mask.png") and r["fov_x"] and request(job, "fit")["mask"] is None
-    assert request(job, "object")["steps"] == 30 and rep["backend"]["extra"]["scene_scale"] == pytest.approx(1.5, rel=0.35)
+    assert (request(job, "object")["tries"], request(job, "object")["splats"]) == (3, 1_048_576) and rep["backend"]["extra"]["scene_scale"] == pytest.approx(1.5, rel=0.35)
 
 
 def test_without_the_engine_for_people_the_one_for_objects_is_used_and_said(ctx, rtx4080, photo):
@@ -373,15 +376,6 @@ def test_not_enough_disk_for_a_splat_video(ctx, rtx4080, videos, monkeypatch):
 
 
 # ---------------------------------------------------------------------------------------------- what can go wrong
-
-def test_the_commercial_profile_leaves_the_engine_for_objects(ctx, rtx4080, photo):
-    job, rep, _ = run_job(ctx, rtx4080, photo, license_profile="commercial")
-    assert rep["status"] == "failed" and rep["error"]["code"] == "no_backend" and "research use only" in rep["error"]["message"]
-    job, rep, _ = run_job(ctx, rtx4080, photo, license_profile="commercial", coverage="full", subject="object")
-    assert rep["status"] == "succeeded" and rep["backend"]["commercial_use"] is True
-    job, rep, _ = run_job(ctx, rtx4080, photo, license_profile="commercial", coverage="full", subject="object", background="scene")
-    assert rep["status"] == "failed" and "scene around" in rep["error"]["message"]
-
 
 def test_without_a_graphics_card(ctx, no_gpu, photo):
     job, rep, _ = run_job(ctx, no_gpu, photo)

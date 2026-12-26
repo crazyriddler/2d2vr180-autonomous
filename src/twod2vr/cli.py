@@ -10,12 +10,12 @@ from pathlib import Path
 from . import __version__, plans
 
 
-def _ctx(profile: str = "personal_research"):
+def _ctx():
     from .backends.base import BackendContext
     from .models import ModelManager
     from .runtimes import RuntimeManager
 
-    return BackendContext(ModelManager(), RuntimeManager(), profile)
+    return BackendContext(ModelManager(), RuntimeManager())
 
 
 def cmd_doctor(a) -> int:
@@ -38,7 +38,7 @@ def cmd_backends(a) -> int:
     from .backends import all_backends
     from .hardware import probe
 
-    ctx = _ctx(a.license_profile)
+    ctx = _ctx()
     hw = probe()
     rows = []
     for b in all_backends():
@@ -132,10 +132,10 @@ def cmd_run(a) -> int:
     from .jobs import Job, JobOptions, JobRunner
 
     opts = JobOptions(coverage=a.coverage, subject=a.subject, background=a.background, quality=a.quality,
-                      license_profile=a.license_profile, output_dir=a.out,
+                      output_dir=a.out,
                       video_seconds=a.video_seconds, video_fps=a.video_fps, video_start_s=a.video_start)
     job = Job(Path(a.input), opts)
-    runner = JobRunner(_ctx(a.license_profile))
+    runner = JobRunner(_ctx())
 
     def on_event(ev):
         if ev["event"] == "progress":
@@ -213,7 +213,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     b = sub.add_parser("backends", help="list backends and why they are (un)available")
     b.add_argument("--json", action="store_true")
-    b.add_argument("--license-profile", default="personal_research", choices=["personal_research", "commercial"])
     b.set_defaults(fn=cmd_backends)
 
     m = sub.add_parser("models", help="model manager")
@@ -234,7 +233,6 @@ def build_parser() -> argparse.ArgumentParser:
                        help=" ".join(f"{k}: {text}" for k, text in texts.items()).replace("%", "%%") + f" Default: {plans.DEFAULTS[name]}.")
     j.add_argument("--quality", default=plans.DEFAULTS["quality"], choices=plans.QUALITIES,
                    help="more views, more splats and more time from one to the next. Default: standard.")
-    j.add_argument("--license-profile", default="personal_research", choices=["personal_research", "commercial"])
     j.add_argument("--out", help="also copy outputs to this directory")
     j.add_argument("--video-seconds", type=float, default=0.0,
                    help="video: seconds used (0 = as much as possible: all of it for front, 4 to 5 s for half and full)")
