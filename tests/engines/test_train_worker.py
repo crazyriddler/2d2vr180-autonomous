@@ -91,6 +91,7 @@ def test_a_photo(tmp_path, results):
     report = r["report"]
     assert report["views_used"] == 7 and report["relief"] == 8 and report["front_db"] > 21 and report["views_db"] > 18
     assert report["unconfirmed"] < 0.05 and report["engine"] == "torch"
+    assert len(report["views_off_px"]) == 7 and 0 <= max(report["views_off_px"]) < 3                       # these views do agree
     # what the photo shows is told from what was drawn by the network; the green view was not used
     kinds = np.bincount(s["provenance"], minlength=4)
     assert kinds[splat_io.INFERRED] > 600 and kinds[splat_io.GENERATIVE] > 400 and kinds[splat_io.OBSERVED] == 0
@@ -156,6 +157,27 @@ def test_the_perceptual_distance(tmp_path, checkpoints):
     assert look(a, a.detach()) == 0 and 0 < look(a, b) < look(a, torch.rand(64, 48, 3, device=DEV))
     d.backward()
     assert a.grad.abs().sum() > 0
+
+
+def test_the_perceptual_distance_teaches_with_large_pictures(tmp_path, checkpoints):
+    """What a pixel adds to the mean over a picture is tiny: in float16 the whole gradient was zero, without any error."""
+    from safetensors.torch import save_file
+
+    save_file(filters(checkpoints), tmp_path / "vgg.safetensors")
+    look = W.Perceptual(str(tmp_path / "vgg.safetensors"), torch.device(DEV), torch)
+    y, x = torch.meshgrid(torch.linspace(0, 1, 256, device=DEV), torch.linspace(0, 1, 256, device=DEV), indexing="ij")
+    b = torch.stack([0.5 + 0.4 * torch.sin(30 * x), 0.5 + 0.4 * torch.sin(24 * y), x * y], 2)
+    first = (b + 0.1 * torch.randn_like(b)).clamp(0, 1)
+
+    def lesson():
+        a = first.clone().requires_grad_()
+        (0.05 * look(a, b)).backward()
+        return a.grad.flatten()
+
+    here = lesson()                                         # in the precision of this machine
+    look.dtype, look.weights = torch.float32, [tuple(v.float() for v in w) for w in look.weights]
+    whole = lesson()
+    assert float(torch.nn.functional.cosine_similarity(here, whole, 0)) > 0.95 and 0.9 < float(here.norm() / whole.norm()) < 1.1
 
 
 def test_how_many_outlines_must_agree():

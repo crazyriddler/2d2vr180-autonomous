@@ -105,7 +105,8 @@ depth are kept steady from one frame to the next.
 **A person.** The body is measured (skeleton and skin). 4DAnyone draws what 6 to 48 cameras around the person would have seen, **all at
 once and from known places**, so that they agree with each other. Each view is checked against the body and the bad ones are thrown
 away. Then the splats are laid on the measured surface and learn from those views and, above all, from your photo or video at its full
-resolution. In a video they are carried by the body.
+resolution; small disagreements between the views are straightened out, so that they do not blur the person. In a video the splats are
+carried by the body.
 
 **An object or animal.** It is cut out, Idol imagines it whole, and the place from which the photo saw it is found, so that it stands
 where it was and at its size. In Maximum it is imagined three times, and the one that looks most like the photo stays.

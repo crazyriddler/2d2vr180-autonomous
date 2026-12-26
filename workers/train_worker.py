@@ -73,7 +73,9 @@ class Perceptual:
         from tensor_file import TensorFile
 
         f, self.torch = TensorFile(path), torch
-        self.dtype = torch.float16 if device.type == "cuda" else torch.float32
+        # not float16: what a pixel adds to a mean over a picture is so little that its gradient would be zero
+        half = device.type == "cuda" and torch.cuda.is_bf16_supported(including_emulation=False)
+        self.dtype = torch.bfloat16 if half else torch.float32
         self.weights = [tuple(f.get(f"conv{i}.{k}").to(device, self.dtype) for k in ("weight", "bias")) for i in range(1, 15)]
         self.mean = torch.tensor([123.68, 116.779, 103.939], device=device)
 
@@ -209,7 +211,9 @@ def make(req, device, torch):
     album.follow([(c, f) for f, looks in trainer.plan for c in looks])
     trainer.run()
     minutes = (time.time() - began) / 60
-    log(f"{steps} steps in {minutes:.1f} min, drawing with {gs_render.ENGINE}")
+    slips = trainer.slips()
+    log(f"{steps} steps in {minutes:.1f} min, drawing with {gs_render.ENGINE}; the views put their details up to "
+        f"{max(slips, default=0):.1f} px from their place")
     del trainer
     free(torch)
 
@@ -219,7 +223,7 @@ def make(req, device, torch):
     added = tp.close_gaps(person, block, skin, shots, rest)
     tp.in_order(person)
     report = {"steps": steps, "minutes": round(minutes, 2), "engine": gs_render.ENGINE, "views_used": len(cameras) - 1,
-              "unconfirmed": round(share, 4), "removed": removed, "closed": added, "relief": relief.found,
+              "unconfirmed": round(share, 4), "views_off_px": slips, "removed": removed, "closed": added, "relief": relief.found,
               "front_db": fit(person, cameras[:1], album, some, torch), "views_db": fit(person, cameras[1:], album, some[:3], torch, 1)}
     log(f"{len(person):,} splats; they match the {'photo' if photo else 'film'} at {report['front_db']} dB and the views at "
         f"{report['views_db']} dB; removed {removed}, {added:,} added where no camera saw")

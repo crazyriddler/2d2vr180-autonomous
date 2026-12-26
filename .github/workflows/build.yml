@@ -128,8 +128,12 @@ jobs:
     # v*-rc* tags publish a GitHub PRE-release (for owner testing on the target GPU);
     # any other v* tag creates a DRAFT release. Both require docs/status/gates.json:
     # every mandatory gate must pass, or (release candidates only) carry an explicit waiver.
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
-    needs: [downloads, test-linux, test-engines, build-windows]
+    # The clean Windows and the update from 2.0 count too when they were asked for ("integration").
+    if: >-
+      ${{ !cancelled() && !failure() && needs.downloads.result == 'success' && needs.test-linux.result == 'success'
+      && needs.test-engines.result == 'success' && needs.build-windows.result == 'success'
+      && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')) }}
+    needs: [downloads, test-linux, test-engines, build-windows, integration, update]
     runs-on: ubuntu-latest
     permissions:
       contents: write

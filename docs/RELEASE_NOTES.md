@@ -25,7 +25,8 @@ Maximum), each with its time. The eye distance, the CPU mode and the licence pro
 and at the original, from cameras whose place is known**. It is the idea of
 [ComfyUI-H3AltAngle](https://github.com/CCpt5/ComfyUI-H3AltAngle) (a second angle drawn while looking at the first), taken to many angles.
 Each view is checked against the person's body, and the bad ones are thrown away. The splats are laid on the measured body and learn from
-those views and, above all, from your photo or video at full resolution.
+those views and, above all, from your photo or video at full resolution. Where a view puts a detail a few pixels off, it is moved back to
+its place while learning, so that small disagreements do not blur the person.
 
 **Front.** MoGe-3 measures in metres, Sapiens2 gives people their relief, and
 [InfiniSplat](https://github.com/zju3dv/InfiniSplat) draws the fine relief and turns it into up to 3.5 million splats for a photo and

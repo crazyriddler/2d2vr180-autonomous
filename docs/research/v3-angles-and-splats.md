@@ -94,7 +94,10 @@ and a local correction, and a hold where nothing changes) without freezing real 
 3. **Learn.** The splats do not start from nothing: the outlines carve a solid, the relief that Sapiens2 sees in the filmed and in
    the drawn pictures is aligned to it, and the splats are laid on that surface, three times denser where the camera really saw.
    Then they learn with gsplat. The original at full resolution is used in half of the steps, so it rules over what was imagined.
-   Small colour differences and shifts of each drawn view are absorbed by per-view corrections, not by the splats.
+   Small colour differences and shifts of each drawn view are absorbed by per-view corrections, not by the splats; so are the details
+   that a view puts a few pixels off, with a coarse net of slips per view that bends the drawing only while it is compared (the idea of
+   [World Reconstruction From Inconsistent Views](https://arxiv.org/abs/2603.16736), simplified). A network that recognises things
+   (VGG-19) also compares the pictures in the last quarter, as the authors of 4DAnyone do.
    In a video a single set of splats is carried by about 1,200 handles on the skin, with a small correction per moment.
 4. **Scene** (if chosen). The front engine rebuilds the scene without the person, and both are joined at the measured size.
 
@@ -136,10 +139,12 @@ There was no graphics card and no access to the model files during development. 
 | 4DAnyone's work reorganised = original | the same, on small networks (`tests/engines/test_views_net.py`) |
 | Names and shapes of every tensor | against the headers of the published files |
 | Memory of the views | with fake tensors, at full size |
-| BiRefNet | its official weights on four real pictures: very good outlines |
+| BiRefNet | its official weights on four real pictures: very good outlines, and the same ones in the 16 bits of the card (overlap over 0.997) |
 | Movement of the skin | on the official MHR mesh: 0.2 mm of mean error |
 | Object's viewpoint | synthetic animal: within 1.5° and 3 cm |
 | Trainer | synthetic actor of 430–580 pixels, 200–300 steps: unseen views at 24–28 dB (photo) and 24–25 dB (video), and a surface within 5 mm. A best case: its clothes move exactly with the skin |
+| Views that do not agree | a mannequin dressed in photographs, 360 pixels high, whose generated views have their details 1.3 pixels off on average and are softer: with the slips, new views of a photo gain 1.0 dB and those of a clip 0.7 dB, and the filmed one 0.6 dB. When the views agree perfectly, the difference is within 0.3 dB. How much 4DAnyone's views disagree is not known yet: the report of each job says it (`views_off_px`) |
+| Comparison by VGG-19 | with the authors' filters (Keras' copy of them): its gradient in the 16 bits used on the card is the exact one (0.998); a weight of 0.2 brings all of its gain, 0.5 starts to cost likeness |
 | Drawing of the splats | the reserve renderer in PyTorch = gsplat's own reference, picture and gradients. A person also learns through gsplat's own Python code, with only its CUDA kernels replaced by ones for the CPU (`tests/upstream/test_gsplat_upstream.py`) |
 | Installation | both runtimes on a clean Windows in CI, and the engines' tests inside them |
 

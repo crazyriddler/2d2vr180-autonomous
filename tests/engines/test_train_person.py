@@ -1,6 +1,7 @@
 """The learning of the splats of a person: its pieces, and a small photo learned from views around the mannequin."""
 
 import random
+from types import SimpleNamespace
 
 import body_motion as bm
 import gs_render
@@ -105,12 +106,80 @@ def test_what_is_doubted_is_not_learned(scene):
     doubt[55:95, :26] = True
     person, _, _ = begin(scene)
 
+    seems = []
+
+    def looks(a, b):                                                # stands for the network that compares pictures
+        seems.append(float((a - b).abs().mean()))
+        return (a - b).abs().mean()
+
     def error(pictures, doubted):
-        trainer = tp.Trainer(person, scene["cams"], lambda c, f: pictures[c], 10, doubt=lambda c, f: doubt.to(DEV) if doubted else None)
+        trainer = tp.Trainer(person, scene["cams"], lambda c, f: pictures[c], 10, doubt=lambda c, f: doubt.to(DEV) if doubted else None,
+                             perceptual=looks)
         return float(trainer.look(9, 0, 3, person.place(0, False)[:2], 1, torch.full((3,), 0.5, device=DEV)))
 
     clean, spoilt, doubted = error(scene["pics"], False), error(pics, False), error(pics, True)
     assert spoilt > clean + 0.03 and doubted < clean + 0.003
+    assert seems[1] > seems[0] + 0.01 and seems[2] < seems[0] + 0.001
+
+
+def test_a_slip_moves_the_drawing(scene):
+    """Two pixels to the right and one up, on a piece of the picture, at full size and reduced; nothing at all without a slip."""
+    person, _, _ = begin(scene)
+    trainer = tp.Trainer(person, scene["cams"], None, 100)
+    assert len(trainer.views["slip"]) == 8 and trainer.views["slip"][0].shape == (2, 21, 12)
+    for scale, (top, left, h, w) in ((1, (8, 4, 96, 64)), (2, (16, 8, 112, 64))):
+        rows, cols = h // scale, w // scale
+        y, x = torch.meshgrid(torch.arange(rows, device=DEV) * 1.0, torch.arange(cols, device=DEV) * 1.0, indexing="ij")
+        out, cover, depth = torch.stack([x, y, x + y, x - y], 2), 0.01 * x, 2 + 0.01 * y
+        same = trainer.slipped(out, cover, depth, 3, 0, (top, left, h, w))
+        assert all(torch.allclose(a, b, atol=1e-4) for a, b in zip(same, (out, cover, depth))) and abs(same[3]) < 1e-9
+        with torch.no_grad():
+            trainer.views["slip"][2][0], trainer.views["slip"][2][1] = 2000 / H, -1000 / H                  # thousandths of the height
+        bent, over, far, price = trainer.slipped(out, cover, depth, 3, 0, (top, left, h, w))
+        inside = slice(2, -2), slice(2, -2)
+        assert (bent[..., 0] - x - 2 / scale)[inside].abs().max() < 1e-3 and (bent[..., 1] - y + 1 / scale)[inside].abs().max() < 1e-3
+        assert (over - cover - 0.02 / scale)[inside].abs().max() < 1e-4 and price > 0
+        assert (far - depth + 0.01 / scale)[inside].abs().max() < 1e-4
+        with torch.no_grad():
+            trainer.views["slip"][2][:] = 0
+    # in a clip there is a net every eight frames, and between two of them a mixture
+    clip = SimpleNamespace(device=torch.device(DEV), motion=SimpleNamespace(frames=17))
+    trainer = tp.Trainer(clip, scene["cams"], None, 100)
+    assert trainer.times == 3 and len(trainer.views["slip"]) == 24
+    with torch.no_grad():
+        trainer.views["slip"][3 + 1][0] = 2000 / H                                                  # the second camera, eighth frame
+    x = (torch.arange(W, device=DEV) * 1.0).expand(H, W)
+    for frame, far in ((0, 0), (4, 1), (8, 2), (12, 1), (16, 0)):
+        bent = trainer.slipped(x[..., None].repeat(1, 1, 4), x, x, 2, frame, (0, 0, H, W))[0]
+        assert (bent[..., 0] - x - far)[:, 3:-3].abs().max() < 1e-3
+    assert (trainer.slipped(x[..., None].repeat(1, 1, 4), x, x, 1, 8, (0, 0, H, W))[0][..., 0] - x).abs().max() < 1e-3
+    assert trainer.slips() == [0, 2, 0, 0, 0, 0, 0, 0]
+
+
+def test_it_finds_where_the_views_put_their_details(scene):
+    """Every generated view has its details some pixels off, each one elsewhere. The trainer is not told, and finds out how."""
+    torch.manual_seed(1)
+    y, x = torch.meshgrid((torch.arange(H) + 0.5) / H, (torch.arange(W) + 0.5) / W, indexing="ij")
+    smooth = lambda net: torch.nn.functional.interpolate(net[None], (H, W), mode="bicubic", align_corners=True)[0]              # noqa: E731
+    pics, moved = scene["pics"][:1], []
+    for rgb, a, _ in scene["pics"][1:]:
+        off = smooth(1.5 * torch.randn(2, 8, 5))                                                                                # pixels
+        full = torch.cat([rgb * (a[..., None] / 255), a[..., None]], 2).permute(2, 0, 1)
+        at = torch.stack([x + off[0] / W, y + off[1] / H], -1) * 2 - 1
+        full = torch.nn.functional.grid_sample(full[None], at[None], align_corners=False)[0].permute(1, 2, 0)
+        alpha = full[..., 3].round().byte()
+        pics.append(((full[..., :3] / full[..., 3:].clamp(min=1) * 255).round().clamp(max=255).byte(), alpha, box(alpha.numpy() > 127)))
+        moved.append(off)
+    torch.manual_seed(0)
+    person, _, _ = begin(scene)
+    relief = lambda c, f: scene["depth"][c].to(DEV)                                                                             # noqa: E731
+    trainer = tp.Trainer(person, scene["cams"], lambda c, f: pics[c], 200, relief=relief, limit=20_000)
+    trainer.run()
+    for axis in (0, 1):
+        said, true = (torch.cat([v[axis][a > 200] for v, (_, a, _) in zip(views, pics[1:])])
+                      for views in ([smooth(net.detach().cpu()) for net in trainer.views["slip"]], moved))
+        assert np.corrcoef(said, true)[0, 1] > 0.5
+    assert all(0.3 < v < 2 for v in trainer.slips())
 
 
 def test_copies_look_like_the_splat_they_come_from():

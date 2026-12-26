@@ -5,8 +5,8 @@ One set of splats serves the whole clip. They are kept in the frame in which the
 them to the others (body_motion.py), so what one frame shows helps in all of them; a photo is a clip of one frame. Every
 step draws one instant as two cameras see it and lets the difference with their pictures flow back to the splats:
 - the filmed picture is the truth: it decides the colours of what it shows, and the body gets corrections of its own there;
-- the generated views agree with each other only roughly: each has a small correction of its colours and of its camera,
-  and they weigh less where the filming camera sees.
+- the generated views agree with each other only roughly: each has a small correction of its colours, of its camera and of
+  where it puts its details, and they weigh less where the filming camera sees.
 Splats that fade away are born again next to those that do most of the work (3D Gaussian Splatting as Markov Chain Monte
 Carlo, Kheradmand et al. 2024).
 """
@@ -226,8 +226,10 @@ class Trainer:
 
     RATE = {"home": 4.8e-4, "quats": 1e-3, "size": 5e-3, "opacity": 5e-2, "colour": 2.5e-3, "tint": 1.5e-3,
             "fade": 2e-2, "shift": 2e-4, "spin": 1e-3, "real_shift": 1e-3, "real_spin": 3e-3, "tone": 5e-4, "pose": 1e-4}
-    WEIGHT = {"outline": 0.4, "relief": 1.5, "strain": 0.2, "opacity": 0.003, "size": 0.003, "needle": 0.02,
-              "tint": 0.02, "fade": 0.002}
+    WEIGHT = {"outline": 0.4, "looks": 0.2, "relief": 1.5, "strain": 0.2, "opacity": 0.003, "size": 0.003, "needle": 0.02,
+              "tint": 0.02, "fade": 0.002, "slip": 2e-3, "bend": 3e-4}
+    # a net of slips: its cells from top to bottom, the frames between its values, and how far one can go in all the steps
+    ROWS, SLIP, REACH = 20, 8, 25
 
     def __init__(self, person, cameras, pictures, steps, doubt=None, relief=None, perceptual=None, limit=1_000_000,
                  filmed=0.5, seed=0, tick=lambda done, total: None):
@@ -239,6 +241,13 @@ class Trainer:
         n, d = len(cameras), self.device
         self.views = {"tone": [torch.eye(3, 4, device=d).requires_grad_(True) for _ in range(n)],
                       "pose": [torch.zeros(6, device=d, requires_grad=True) for _ in range(n)]}
+        # how far each generated view puts its details from their place, in thousandths of its height: a net per view and time
+        frames = person.motion.frames
+        self.times = 1 if frames == 1 else (frames - 2) // self.SLIP + 2
+        self.views["slip"] = [torch.zeros(2, self.ROWS + 1, max(2, round(self.ROWS * c.width / c.height)) + 1, device=d, requires_grad=True)
+                              for c in cameras[1:] for _ in range(self.times)]
+        visits = 1.4 * steps * min(2, self.times) / max(1, len(self.views["slip"]))              # 1.5 per step, in 94 % of them
+        self.rate = dict(self.RATE, slip=min(max(self.REACH / visits, 0.01), 0.3))
 
     # -------------------------------------------------------------------------------------------------- one picture
 
@@ -261,6 +270,9 @@ class Trainer:
         means, quats = placed
         colours = torch.cat([person.colours(frame), person.filmed[:, None]], 1)
         out, cover, depth = render(means, quats, person.splats["size"].exp(), person.opacity(frame), colours, K, w2c, h // scale, w // scale)
+        price = 0.0
+        if not real and scale < 4:                                      # first the shape settles, from afar
+            out, cover, depth, price = self.slipped(out, cover, depth, camera, frame, (top, left, h, w))
         out, filmed = out[..., :3], out[..., 3].detach()
         if not real:
             tone = self.views["tone"][camera]
@@ -273,13 +285,46 @@ class Trainer:
             if unsure is not None and unsure.any():
                 part = F.interpolate(unsure.float()[None, None], (cam.height, cam.width))[0, 0, top:top + h, left:left + w]
                 weight = weight * (1 - F.max_pool2d(part[None, None], scale)[0, 0])
-        loss = (weight * (0.8 * (a - b).abs().mean(2) + 0.2 * unlike(a, b) + self.WEIGHT["outline"] * (cover - mask).abs())).mean()
+        loss = price + (weight * (0.8 * (a - b).abs().mean(2) + 0.2 * unlike(a, b) + self.WEIGHT["outline"] * (cover - mask).abs())).mean()
         if self.relief is not None:
             loss = loss + self.shape(depth, cover, mask, self.relief(camera, frame), (top, left, h, w), cam)
         if self.perceptual is not None and i >= 0.75 * self.steps and scale == 1:
             y, x = (self.chance.randrange(max(1, n - 448)) for n in a.shape[:2])
-            loss = loss + 0.05 * self.perceptual(a[y:y + 448, x:x + 448], b[y:y + 448, x:x + 448])
+            a, b, sure = (v[y:y + 448, x:x + 448] for v in (a, b, weight[..., None]))
+            # where the picture counts less, it is compared with something closer to what is drawn there
+            loss = loss + self.WEIGHT["looks"] * self.perceptual(a, sure * b + (1 - sure) * a.detach())
         return loss
+
+    def slipped(self, out, cover, depth, camera, frame, where):
+        """What was drawn, bent as this view bends it. The network that drew the views puts their details some pixels off, each time
+        elsewhere: without this the splats learn the blur of them all. → the three pictures, and the price of the slip: it stays
+        smooth and small, so that the shape explains whatever it can."""
+        (top, left, h, w), cam = where, self.cameras[camera]
+        first = (camera - 1) * self.times
+        k = min(frame // self.SLIP, max(0, self.times - 2))
+        net, bend = self.views["slip"][first + k], 0.0
+        if self.times > 1:
+            u, other = frame / self.SLIP - k, self.views["slip"][first + k + 1]
+            net, bend = net * (1 - u) + other * u, (net - other).square().mean()
+        # by its length and not its square: small slips are noise, large ones are mistakes of the view
+        far = (net.square().sum(0) + 0.04).sqrt().mean() - 0.2
+        bend = bend + net.diff(dim=1).square().mean() + net.diff(dim=2).square().mean()
+        rows, cols = cover.shape
+        y, x = ((torch.arange(n, device=cover.device) + 0.5) / n for n in (rows, cols))
+        at = torch.stack(torch.meshgrid(x, y, indexing="xy"), -1)                                    # 0…1 in the piece
+        size, piece = net.new_tensor([cam.width, cam.height]), net.new_tensor([w, h])
+        whole = (net.new_tensor([left, top]) + at * piece) / size * 2 - 1
+        # "border" also keeps the card away from cuDNN's own way of doing it
+        off = F.grid_sample(net[None], whole[None], padding_mode="border", align_corners=True)[0].permute(1, 2, 0)
+        off = off * cam.height / 1000 / piece
+        drawn = torch.cat([out, cover[..., None], depth[..., None]], 2).permute(2, 0, 1)
+        drawn = F.grid_sample(drawn[None], ((at + off) * 2 - 1)[None], padding_mode="border", align_corners=False)[0]
+        return drawn[:-2].permute(1, 2, 0), drawn[-2], drawn[-1], self.WEIGHT["slip"] * far + self.WEIGHT["bend"] * bend
+
+    def slips(self):
+        """How far each generated view was found to put its details, in its own pixels: what 5 % of its net exceeds."""
+        nets = [torch.stack(self.views["slip"][i:i + self.times]) for i in range(0, len(self.views["slip"]), self.times)]
+        return [round(float(torch.quantile(v.detach().norm(dim=1), 0.95)) * c.height / 1000, 2) for v, c in zip(nets, self.cameras[1:])]
 
     def shape(self, depth, cover, mask, relief, where, cam):
         """What a camera sees must have the relief measured in its picture; how far it is as a whole may differ."""
@@ -338,13 +383,13 @@ class Trainer:
         return loss
 
     def update(self, t):
-        fade = {"home": 0.01, "shift": 0.05, "spin": 0.05, "real_shift": 0.05, "real_spin": 0.05, "tone": 0.1, "pose": 0.05}
+        fade = {"home": 0.01, "shift": 0.05, "spin": 0.05, "real_shift": 0.05, "real_spin": 0.05, "tone": 0.1, "pose": 0.05, "slip": 0.1}
         everything = [(k, k.rstrip("0123456789"), v) for k, v in self.person.splats.items()]
         for group in (self.person.motion.learned, self.views):
             everything += [(f"{k}{i}", k, v) for k, values in group.items() for i, v in enumerate(values)]
         for name, kind, value in everything:
             if value.grad is not None:
-                self.adam.step(name, value, self.RATE[kind] * fade.get(kind, 0.3 if t > 0.85 else 1.0) ** (t if kind in fade else 1))
+                self.adam.step(name, value, self.rate[kind] * fade.get(kind, 0.3 if t > 0.85 else 1.0) ** (t if kind in fade else 1))
         with torch.no_grad():                                           # the faintest wander about to find work
             s, lr = self.person.splats, self.RATE["home"] * 0.01 ** t
             if t < 0.85:

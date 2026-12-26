@@ -80,8 +80,8 @@ of the picture. The depth is steadied with optical flow (a global and a local co
    skeleton that it had to follow; those that do not match are not used.
 3. **Learn** (`train_person.py`, `hull.py`, `body_motion.py`, `gs_render.py`): a solid carved from the outlines, with the relief that
    Sapiens2 sees aligned to it, gives the first splats. They learn with gsplat from the views, and in half of the steps from the original
-   at full resolution. Per-view colour and position corrections absorb small disagreements. Videos: one set of splats, carried by about
-   1,200 handles on the skin.
+   at full resolution. Corrections of each view's colours, camera and details (a net of slips) absorb small disagreements. Videos: one
+   set of splats, carried by about 1,200 handles on the skin.
 
 ### Object (`object_worker.py`, `idol.py`)
 
